@@ -14,6 +14,8 @@ from portfolio_manager.degiro.transactions import TxHistFields
 
 logger = logging.getLogger(__name__)
 
+ACCOUNT_COSTS = 'Account costs'  # column of the cumulative PnL: interest, fees and other costs of no instrument
+
 
 def align_to_index(dates: pd.DatetimeIndex, index: pd.DatetimeIndex) -> pd.DatetimeIndex:
     """Map each date to the last date in index on or before it (NaT if none)."""
@@ -41,6 +43,7 @@ class _DailyRecords:
     nav: np.ndarray
     cash_balance: np.ndarray
     deposits: np.ndarray
+    account_costs: np.ndarray
 
     @classmethod
     def empty(cls, prices_df: pd.DataFrame) -> '_DailyRecords':
@@ -54,6 +57,7 @@ class _DailyRecords:
             nav=np.zeros(n_days),
             cash_balance=np.zeros(n_days),
             deposits=np.zeros(n_days),
+            account_costs=np.zeros(n_days),
         )
 
 
@@ -69,12 +73,16 @@ def backtest_portfolio(
     div_hist_df: pd.DataFrame | None = None,
     fx_rates_df: pd.DataFrame | None = None,
     dep_hist_df: pd.DataFrame | None = None,
+    cost_hist_df: pd.DataFrame | None = None,
     close_adj_df: pd.DataFrame | None = None,
     freq_rebalancing: str | None = None,
     id_symbol_map: dict | None = None,
 ) -> PortfolioBacktestData:
     """Daily simulation of a portfolio driven by one of (in order of precedence): target weights (a frame by date, or
-    fixed weights rebalanced every freq_rebalancing), target units by date, or the trades of an account.
+    fixed weights rebalanced every freq_rebalancing), target units by date, or the trades of an account. The cash also
+    receives the dividends (div_hist_df), the deposits and withdrawals (dep_hist_df: left out of the performance) and
+    the account costs (cost_hist_df: interest, fees not of an instrument; part of the performance, in the cumulative
+    PnL as their own column).
     """
     if name is None and account is None:
         raise AttributeError
@@ -112,12 +120,16 @@ def backtest_portfolio(
             records.dividends[t, :] += _add_dividends(portfolio, date, div_hist_df, prices_df.columns.to_list())
         if dep_hist_df is not None:
             records.deposits[t] = _add_deposits(portfolio, date, dep_hist_df)
+        if cost_hist_df is not None:
+            records.account_costs[t] = _add_account_costs(portfolio, date, cost_hist_df)
         records.units[t, :] = portfolio.current_units
         records.cash_balance[t] = portfolio.get_current_cash_balance()
         records.effective_weights[t, :] = portfolio.get_effective_weights(current_prices=current_prices)
         records.nav[t] = portfolio.get_nav(current_prices=current_prices)
 
-    return _to_backtest_data(name, prices_df, records, fx_rates_df, close_adj_df, id_symbol_map)
+    return _to_backtest_data(
+        name, prices_df, records, fx_rates_df, close_adj_df, id_symbol_map, has_account_costs=cost_hist_df is not None
+    )
 
 
 def _build_portfolio(
@@ -209,6 +221,18 @@ def _add_deposits(portfolio: PortfolioGeneric, date: pd.Timestamp, dep_hist_df: 
     return deposit
 
 
+def _add_account_costs(portfolio: PortfolioGeneric, date: pd.Timestamp, cost_hist_df: pd.DataFrame) -> float:
+    """Books the account costs of the date (negative: costs, positive: refunds, interest received); returns their
+    total.
+    """
+    cost_day = cost_hist_df.loc[cost_hist_df['Date'] == date, 'amount_base_currency']
+    if cost_day.empty:
+        return 0.0
+    amount = cost_day.sum()
+    portfolio.add_cash(amount)
+    return amount
+
+
 def _to_backtest_data(
     name: str,
     prices_df: pd.DataFrame,
@@ -216,6 +240,7 @@ def _to_backtest_data(
     fx_rates_df: pd.DataFrame | None,
     close_adj_df: pd.DataFrame | None,
     id_symbol_map: dict | None,
+    has_account_costs: bool = False,
 ) -> PortfolioBacktestData:
     index, columns = prices_df.index, prices_df.columns
 
@@ -239,6 +264,9 @@ def _to_backtest_data(
     yield_total_tmp = cum_pnl.resample('Y').last().div(amounts_invested.resample('Y').mean())
     yield_total = yield_total_tmp.diff().fillna(yield_total_tmp)
     yield_total.loc['Total', :] = yield_total.sum()
+    account_costs = pd.Series(records.account_costs, name=ACCOUNT_COSTS, index=index) if has_account_costs else None
+    if account_costs is not None:  # the instruments' PnLs, the account costs and the deposits add up to the NAV
+        cum_pnl[ACCOUNT_COSTS] = account_costs.cumsum()
     # the return without the effect of deposits and withdrawals
     cum_twr = cum_time_weighted_return(nav, deposits)
     units['Cash'] = records.cash_balance
@@ -258,6 +286,7 @@ def _to_backtest_data(
         dividends=dividends.resample('M').sum(),
         fx_rates=fx_rates_df,
         deposits=deposits,
+        account_costs=account_costs,
         cum_time_weighted_return=cum_twr,
         close_adj=_complete_adjusted_prices(name, prices_df, close_adj_df),
         id_symbol_map=id_symbol_map,

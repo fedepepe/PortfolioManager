@@ -41,7 +41,7 @@ class PortfolioGeneric:
         self.__current_cash_balance: float = initial_cash_balance
         self.previous_units: np.ndarray = np.zeros(len(tickers))
         self.txn_values: np.ndarray = np.zeros(len(tickers))
-        self.txn_costs: np.ndarray = np.zeros(len(tickers))
+        self.txn_costs: np.ndarray = np.zeros(len(tickers))  # fees of the last trades, as cash flows (negative: paid)
         self.max_target_dev = max_target_dev
         self.txn_costs_prop = txn_costs_prop_bp / 1e4
         self.txn_costs_fixed = txn_costs_fixed
@@ -101,7 +101,7 @@ class Portfolio(PortfolioGeneric):
         self.txn_costs = 0 * current_prices
         current_units = self.compute_current_units(current_prices, target_exp, units, rebalance_type=rebalance_type)
         txn_values = self.compute_txn_values(current_prices, current_units)
-        self.txn_costs = self.compute_txn_costs(txn_values)
+        self.txn_costs = -self.compute_txn_costs(txn_values)
         # compute effective trades
         current_units = self.compute_current_units(current_prices, target_exp, units, rebalance_type=rebalance_type)
         txn_values = self.compute_txn_values(current_prices, current_units)
@@ -112,12 +112,14 @@ class Portfolio(PortfolioGeneric):
             txn_values = self.compute_txn_values(current_prices, current_units)
         self.current_units = current_units
         self.txn_values = txn_values
-        self.txn_costs = self.compute_txn_costs(txn_values)
-        self.add_cash(self.txn_values.sum() - self.txn_costs.sum())
+        self.txn_costs = -self.compute_txn_costs(txn_values)
+        self.add_cash(self.txn_values.sum() + self.txn_costs.sum())
         self.previous_units = self.current_units.copy()
 
     def compute_txn_costs(self, txn_values: np.ndarray | pd.Series) -> np.ndarray | pd.Series:
-        """Proportional costs, plus the fixed cost of each instrument actually traded, capped per instrument."""
+        """Fee amounts (positive): proportional costs, plus the fixed cost of each instrument actually traded, capped
+        per instrument.
+        """
         txn_costs = self.txn_costs_prop * np.abs(txn_values) + self.txn_costs_fixed * (txn_values != 0)
         if self.txn_costs_max is not None:
             txn_costs = np.minimum(txn_costs, self.txn_costs_max)
@@ -149,7 +151,7 @@ class Portfolio(PortfolioGeneric):
             else:
                 raise AttributeError
             nav_available = (
-                self.get_nav(current_prices) * (1.0 - self.min_cash_ratio) - self.min_cash_amount - self.txn_costs.sum()
+                self.get_nav(current_prices) * (1.0 - self.min_cash_ratio) - self.min_cash_amount + self.txn_costs.sum()
             )
             current_units = (nav_available * target_exp) / current_prices
             current_units[~bool_trade] = self.previous_units[~bool_trade]

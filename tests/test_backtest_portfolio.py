@@ -38,8 +38,9 @@ def test_rebalance_keeps_min_cash_ratio_and_pays_costs():
     assert cash >= 0.0
     # the targets apply to the NAV less the cash buffer and the costs
     np.testing.assert_allclose(pf.get_effective_weights(prices), [0.5, 0.3, 0.2], atol=2e-3)
-    np.testing.assert_allclose(pf.txn_costs.sum(), 1e-3 * np.abs(pf.txn_values).sum())
-    assert nav == pytest.approx(1e6 - pf.txn_costs.sum())
+    # the fees are cash flows, negative as Degiro's
+    np.testing.assert_allclose(pf.txn_costs.sum(), -1e-3 * np.abs(pf.txn_values).sum())
+    assert nav == pytest.approx(1e6 + pf.txn_costs.sum())
 
 
 def test_minimal_rebalance_trades_only_assets_beyond_tolerance():

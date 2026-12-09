@@ -35,6 +35,16 @@ def test_target_weights_follow_monthly_rebalancing(prices):
     assert data.cum_time_weighted_return.iloc[0] == pytest.approx(0.0)
 
 
+def test_simulated_fees_are_paid_in_the_instruments_pnl(prices):
+    # fees are negative cash flows, as in the account backtest: the instruments' PnLs add up to the NAV's change
+    weights = pd.DataFrame(0.25, index=prices.resample('M').last().index, columns=prices.columns)
+    data = backtest_portfolio(name='equal', prices_df=prices, target_exp=weights, freq_rebalancing='M')
+    rebalancing_fees = data.transaction_costs.iloc[1:]
+    assert (data.transaction_costs <= 0).all().all() and rebalancing_fees.sum().sum() < 0
+    total_pnl = data.cum_pnl.sum(axis=1, min_count=1).fillna(0.0)
+    np.testing.assert_allclose(data.nav, data.nav.iloc[0] + total_pnl, rtol=1e-12)
+
+
 def test_nan_target_weights_keep_units_in_minimal_rebalance(prices):
     # NaN targets are never "beyond tolerance", so a minimal rebalance keeps the units held
     idx = prices.resample('M').last().index[:3]

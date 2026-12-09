@@ -10,6 +10,7 @@ import pandas as pd
 
 from portfolio_manager.analytics.performance import compute_portfolio_performance
 from portfolio_manager.backtest.adjusted_prices import get_benchmark_adj_prices, get_portfolio_adj_prices
+from portfolio_manager.backtest.dividend_fx import dividend_conversions, realized_rates
 from portfolio_manager.backtest.engine import backtest_portfolio
 from portfolio_manager.backtest.portfolio import PortfolioBacktestData
 from portfolio_manager.config.account_settings import DEFAULT_BENCHMARKS, Benchmark
@@ -147,6 +148,10 @@ def backtest_portfolio_account(account: Account) -> PortfolioBacktestData:
     tx_hist_df = load_tx_history(account=account)
     movements_df = load_account_movements(account=account)
     dividends_df = movements_df.loc[movements_df['description'].str.contains(DIVIDEND_PATTERN), :].copy()
+    # the currency conversions: those of the trades are in the trades already (base currency); those of the foreign
+    # dividends give the rate they were credited at
+    fx_lines = movements_df.loc[movements_df['description'].str.contains(FX_PATTERN), :]
+    conversions = dividend_conversions(fx_lines, tx_hist_df, account.currency)
     movements_df = movements_df.loc[~movements_df['description'].str.contains(FX_PATTERN), :]
     deposits_df = movements_df.loc[movements_df['description'].str.contains(DEPOSIT_PATTERN), :].copy()
 
@@ -184,7 +189,7 @@ def backtest_portfolio_account(account: Account) -> PortfolioBacktestData:
 
     product_curr = products_df.loc[product_ids, 'currency'].to_list()
     prices_df = _prices_to_base_currency(prices_df, product_ids, product_curr, fx_rates_df, account.currency)
-    dividends_df = _dividends_to_base_currency(dividends_df, fx_rates_df, account.currency)
+    dividends_df = _dividends_to_base_currency(dividends_df, fx_rates_df, account.currency, conversions)
 
     backtest_data = backtest_portfolio(
         account=account,
@@ -242,12 +247,23 @@ def _prices_to_base_currency(
 
 
 def _dividends_to_base_currency(
-    dividends_df: pd.DataFrame, fx_rates_df: pd.DataFrame, base_currency: str
+    dividends_df: pd.DataFrame,
+    fx_rates_df: pd.DataFrame,
+    base_currency: str,
+    conversions: pd.DataFrame | None = None,
 ) -> pd.DataFrame:
-    dividends_df.loc[:, 'fx_rate'] = [
+    """Dividends in the base currency: at the rate of the conversions that took them (dividend_fx), at the market rate
+    of their value date without one (or not converted yet).
+    """
+    market = [
         fx_rates_df.loc[date, f'{curr}/{base_currency}']
         for date, curr in zip(dividends_df['Date'], dividends_df['currency'], strict=True)
     ]
+    if conversions is not None and not conversions.empty:
+        rates = realized_rates(dividends_df, conversions, pd.Series(market)).to_numpy()
+    else:
+        rates = market
+    dividends_df.loc[:, 'fx_rate'] = rates
     dividends_df.loc[:, 'amount_base_currency'] = dividends_df['change'].mul(dividends_df['fx_rate'])
     return dividends_df
 

@@ -4,7 +4,7 @@ create_all (in init_db) adds new tables and indexes, but cannot change existing 
 change gets an upgrade step, a function that brings the database from the previous version to its own, run once in one
 transaction. Version 1 is the schema created by create_all when the versions were introduced: a database saved before
 has no version and is at version 1 once create_all has run. A new database starts at the latest version. Before running
-any step, the database file is copied next to it (degiro.db.bak-v{version}).
+any step, the database file is copied next to it (portfolio.db.bak-v{version}).
 """
 
 import logging
@@ -199,7 +199,7 @@ def _set_version(connection: Connection, version: int):
 
 
 def backup_database(engine: Engine, version: int) -> str:
-    """Copy the database file next to it (degiro.db.bak-v{version}) and return the path of the copy."""
+    """Copy the database file next to it (portfolio.db.bak-v{version}) and return the path of the copy."""
     path = engine.url.database
     backup_path = f'{path}.bak-v{version}'
     engine.dispose()  # no open connection while copying

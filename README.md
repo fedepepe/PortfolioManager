@@ -167,7 +167,7 @@ Nothing in these folders is committed:
 
 | Folder | Content |
 |---|---|
-| `data/` | the SQLite database (`degiro.db`) with the Degiro downloads, an Excel copy of the downloads of each account (transactions, cash movements, products, prices, exchange rates), and an Excel copy of each backtest (`*_visual.xlsx`: tickers as column labels), for inspection |
+| `data/` | the SQLite database (`portfolio.db`, called `degiro.db` until the second broker: renamed at the first start) with the broker downloads and the market data, an Excel copy of the downloads of each account (transactions, cash movements, products, prices, exchange rates), and an Excel copy of each backtest (`*_visual.xlsx`: tickers as column labels), for inspection |
 | `data/derived/` | the working copy of the backtests and performance results (Parquet tables), read by the dashboard |
 | `results/` | an Excel copy of the performance results, the ETF catalogs, the Yahoo mapping and the ETF classes, for inspection |
 | `credentials/` | the Degiro credentials |
@@ -186,7 +186,7 @@ rebalancing frequency); an account without saved settings starts with the defaul
 `portfolio_manager/config/accounts.py`.
 
 The database records the version of its schema. At start-up an older database is upgraded by the steps in
-`portfolio_manager/storage/migrations.py`, after a copy of it is saved next to it (`degiro.db.bak-v{version}`); a
+`portfolio_manager/storage/migrations.py`, after a copy of it is saved next to it (`portfolio.db.bak-v{version}`); a
 database newer than the code stops the start-up without being changed.
 
 Instrument prices come from Yahoo Finance and are stored in the database (daily open, high, low, close, volume,

@@ -4,7 +4,8 @@ import pandas as pd
 import pytest
 
 from portfolio_manager.backtest.engine import ACCOUNT_COSTS, backtest_portfolio
-from portfolio_manager.backtest.workflows import _costs_to_base_currency, warn_unknown_movements
+from portfolio_manager.backtest.workflows import fill_amount_base, first_day_on_or_after
+from portfolio_manager.brokers.degiro.ledger import warn_unknown_movements
 from portfolio_manager.config.accounts import Account, Brokers
 
 DAYS = pd.bdate_range('2024-01-01', periods=10)
@@ -15,15 +16,15 @@ def flat_prices() -> pd.DataFrame:
 
 
 def test_account_costs_lower_the_cash_and_the_return_unlike_deposits():
-    costs = pd.DataFrame({'Date': [DAYS[3], DAYS[6]], 'amount_base_currency': [-25.0, 5.0]})  # a fee, a refund
-    deposits = pd.DataFrame({'Date': [DAYS[3]], 'change': [1000.0]})
+    costs = pd.DataFrame({'day': [DAYS[3], DAYS[6]], 'amount_base': [-25.0, 5.0]})  # a fee, a refund
+    deposits = pd.DataFrame({'day': [DAYS[3]], 'amount_base': [1000.0]})
     data = backtest_portfolio(
         name='costs',
         prices_df=flat_prices(),
         target_units=pd.DataFrame({'A': [50.0]}, index=[DAYS[0]]),  # bought on the first day, then held
         initial_cash_balance=10_000.0,
-        dep_hist_df=deposits,
-        cost_hist_df=costs,
+        deposits_df=deposits,
+        costs_df=costs,
     )
     assert data.account_costs.tolist() == pytest.approx([0, 0, 0, -25, 0, 0, 5, 0, 0, 0])
     assert data.cum_pnl[ACCOUNT_COSTS].iloc[-1] == pytest.approx(-20.0)
@@ -41,16 +42,18 @@ def test_account_costs_lower_the_cash_and_the_return_unlike_deposits():
 def test_costs_on_backtest_days_in_the_base_currency():
     statement = pd.DataFrame(
         {
-            'change': [8.83, -2.50, -1.89],
+            'amount': [8.83, -2.50, -1.89],
             'currency': ['CHF', 'EUR', 'CHF'],
             # before the backtest, a Saturday, a day of the backtest (late evening)
             'value_date': [pd.Timestamp('2023-12-29'), pd.Timestamp('2024-01-06'), pd.Timestamp('2024-01-10 21:59')],
         }
     )
     fx = pd.DataFrame({'EUR/CHF': 0.94, 'CHF/CHF': 1.0}, index=DAYS)
-    costs = _costs_to_base_currency(statement, DAYS, fx, 'CHF')
-    assert costs['Date'].tolist() == [DAYS[0], pd.Timestamp('2024-01-08'), pd.Timestamp('2024-01-10')]
-    assert costs['amount_base_currency'].tolist() == pytest.approx([8.83, -2.50 * 0.94, -1.89])
+    statement['amount_base'] = float('nan')
+    statement['day'] = first_day_on_or_after(statement['value_date'], DAYS)
+    fill_amount_base(statement, fx, 'CHF')
+    assert statement['day'].tolist() == [DAYS[0], pd.Timestamp('2024-01-08'), pd.Timestamp('2024-01-10')]
+    assert statement['amount_base'].tolist() == pytest.approx([8.83, -2.50 * 0.94, -1.89])
 
 
 def test_unrecognized_statement_lines_are_reported(caplog):

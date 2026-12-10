@@ -7,10 +7,9 @@ import numpy as np
 import pandas as pd
 
 from portfolio_manager.analytics.metrics import cum_time_weighted_return
-from portfolio_manager.backtest.degiro_portfolio import PortfolioDegiro
+from portfolio_manager.backtest.account_portfolio import AccountPortfolio
 from portfolio_manager.backtest.portfolio import Currencies, Portfolio, PortfolioBacktestData, PortfolioGeneric
-from portfolio_manager.brokers.degiro.transactions import TxHistFields
-from portfolio_manager.config.accounts import Account, Brokers
+from portfolio_manager.config.accounts import Account
 
 logger = logging.getLogger(__name__)
 
@@ -67,22 +66,23 @@ def backtest_portfolio(
     account: Account | None = None,
     target_exp: pd.DataFrame | list | None = None,
     target_units: pd.DataFrame | None = None,
-    tx_hist_df: pd.DataFrame | None = None,
+    trades_df: pd.DataFrame | None = None,
     curr_base: Currencies = Currencies.USD,
     initial_cash_balance: float = 1e6,
-    div_hist_df: pd.DataFrame | None = None,
+    dividends_df: pd.DataFrame | None = None,
     fx_rates_df: pd.DataFrame | None = None,
-    dep_hist_df: pd.DataFrame | None = None,
-    cost_hist_df: pd.DataFrame | None = None,
+    deposits_df: pd.DataFrame | None = None,
+    costs_df: pd.DataFrame | None = None,
     close_adj_df: pd.DataFrame | None = None,
     freq_rebalancing: str | None = None,
     id_symbol_map: dict | None = None,
 ) -> PortfolioBacktestData:
     """Daily simulation of a portfolio driven by one of (in order of precedence): target weights (a frame by date, or
-    fixed weights rebalanced every freq_rebalancing), target units by date, or the trades of an account. The cash also
-    receives the dividends (div_hist_df), the deposits and withdrawals (dep_hist_df: left out of the performance) and
-    the account costs (cost_hist_df: interest, fees not of an instrument; part of the performance, in the cumulative
-    PnL as their own column).
+    fixed weights rebalanced every freq_rebalancing), target units by date, or the trades of an account (ledger trades,
+    see brokers.ledger). The cash also receives the dividends (dividends_df: day, instrument, amount_base), the deposits
+    and withdrawals (deposits_df: day, amount_base; left out of the performance) and the account costs (costs_df: day,
+    amount_base; interest, fees not of an instrument; part of the performance, in the cumulative PnL as their own
+    column).
     """
     if name is None and account is None:
         raise AttributeError
@@ -97,7 +97,7 @@ def backtest_portfolio(
 
     portfolio = _build_portfolio(prices_df, account, curr_base, initial_cash_balance)
     rebalancing_dates = _rebalancing_dates(prices_df.index, freq_rebalancing)
-    trade_dates = set(tx_hist_df['Date']) if tx_hist_df is not None else set()
+    trade_dates = set(trades_df['day']) if trades_df is not None else set()
     records = _DailyRecords.empty(prices_df)
 
     for t, date in enumerate(prices_df.index):
@@ -108,7 +108,7 @@ def backtest_portfolio(
             current_prices,
             target_exp,
             target_units,
-            tx_hist_df,
+            trades_df,
             trade_dates,
             is_first_day=t == 0,
             rebalancing_dates=rebalancing_dates,
@@ -116,19 +116,19 @@ def backtest_portfolio(
         if rebalanced:
             records.txn_values[t, :] = portfolio.txn_values
             records.txn_costs[t, :] = portfolio.txn_costs
-        if div_hist_df is not None:
-            records.dividends[t, :] += _add_dividends(portfolio, date, div_hist_df, prices_df.columns.to_list())
-        if dep_hist_df is not None:
-            records.deposits[t] = _book_cash(portfolio, date, dep_hist_df, 'change')
-        if cost_hist_df is not None:
-            records.account_costs[t] = _book_cash(portfolio, date, cost_hist_df, 'amount_base_currency')
+        if dividends_df is not None:
+            records.dividends[t, :] += _add_dividends(portfolio, date, dividends_df, prices_df.columns.to_list())
+        if deposits_df is not None:
+            records.deposits[t] = _book_cash(portfolio, date, deposits_df)
+        if costs_df is not None:
+            records.account_costs[t] = _book_cash(portfolio, date, costs_df)
         records.units[t, :] = portfolio.current_units
         records.cash_balance[t] = portfolio.get_current_cash_balance()
         records.effective_weights[t, :] = portfolio.get_effective_weights(current_prices=current_prices)
         records.nav[t] = portfolio.get_nav(current_prices=current_prices)
 
     return _to_backtest_data(
-        name, prices_df, records, fx_rates_df, close_adj_df, id_symbol_map, has_account_costs=cost_hist_df is not None
+        name, prices_df, records, fx_rates_df, close_adj_df, id_symbol_map, has_account_costs=costs_df is not None
     )
 
 
@@ -138,9 +138,7 @@ def _build_portfolio(
     """An account replays its trades; otherwise a simulated portfolio rebalanced to targets."""
     tickers = prices_df.columns.to_list()
     if account is not None:
-        if account.broker != Brokers.DEGIRO:
-            raise NotImplementedError
-        return PortfolioDegiro(
+        return AccountPortfolio(
             tickers=tickers, base_currency=account.currency, initial_cash_balance=initial_cash_balance
         )
     return Portfolio(
@@ -167,7 +165,7 @@ def _rebalance(
     current_prices: pd.Series,
     target_exp: pd.DataFrame | list | None,
     target_units: pd.DataFrame | None,
-    tx_hist_df: pd.DataFrame | None,
+    trades_df: pd.DataFrame | None,
     trade_dates: set,
     is_first_day: bool,
     rebalancing_dates: pd.DatetimeIndex,
@@ -188,34 +186,34 @@ def _rebalance(
         if date not in target_units.index:
             return False
         portfolio.rebalance(units=target_units.loc[date, :], current_prices=current_prices)
-    elif tx_hist_df is not None:
+    elif trades_df is not None:
         if date not in trade_dates:
             return False
-        portfolio.rebalance(tx_hist_df=tx_hist_df.loc[tx_hist_df['Date'] == date])
+        portfolio.rebalance(trades=trades_df.loc[trades_df['day'] == date])
     else:
         return False
     return True
 
 
 def _add_dividends(
-    portfolio: PortfolioGeneric, date: pd.Timestamp, div_hist_df: pd.DataFrame, tickers: list
+    portfolio: PortfolioGeneric, date: pd.Timestamp, dividends_df: pd.DataFrame, tickers: list
 ) -> np.ndarray:
     """Credits the dividends paid on the date; returns them by instrument."""
     dividends = np.zeros(len(tickers))
-    div_day = div_hist_df.loc[div_hist_df['Date'] == date, :]
+    div_day = dividends_df.loc[dividends_df['day'] == date, :]
     if div_day.empty:
         return dividends
-    portfolio.add_cash(div_day['amount_base_currency'].sum())
-    for product_id, amount in zip(div_day[TxHistFields.product_id], div_day['amount_base_currency'], strict=True):
-        dividends[tickers.index(product_id)] += amount
+    portfolio.add_cash(div_day['amount_base'].sum())
+    for instrument, amount in zip(div_day['instrument'], div_day['amount_base'], strict=True):
+        dividends[tickers.index(instrument)] += amount
     return dividends
 
 
-def _book_cash(portfolio: PortfolioGeneric, date: pd.Timestamp, cash_flows: pd.DataFrame, column: str) -> float:
-    """Adds the cash flows of the date (a column of amounts, by Date; negative: out of the account) to the cash;
-    returns their total.
+def _book_cash(portfolio: PortfolioGeneric, date: pd.Timestamp, cash_flows: pd.DataFrame) -> float:
+    """Adds the cash flows of the date (day, amount_base; negative: out of the account) to the cash; returns their
+    total.
     """
-    amount = cash_flows.loc[cash_flows['Date'] == date, column].sum()
+    amount = cash_flows.loc[cash_flows['day'] == date, 'amount_base'].sum()
     if amount:
         portfolio.add_cash(amount)
     return float(amount)

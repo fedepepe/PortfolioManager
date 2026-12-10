@@ -10,7 +10,7 @@ from dash import MATCH, Input, Output, State, callback, ctx, dcc, html, no_updat
 from dash.exceptions import PreventUpdate
 
 from portfolio_manager.analytics.price_updates import user_download
-from portfolio_manager.brokers.degiro.connection import connect_account
+from portfolio_manager.brokers.base import connect_account
 from portfolio_manager.config.accounts import Account, Brokers, add_account, get_account, has_credentials, list_accounts
 from portfolio_manager.storage.queries import query_benchmark
 from portfolio_manager.utils.logs import hide_secrets

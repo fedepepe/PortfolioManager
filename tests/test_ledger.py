@@ -1,0 +1,85 @@
+from types import SimpleNamespace
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from portfolio_manager.backtest.workflows import backtest_ledger
+from portfolio_manager.brokers.base import broker_adapter
+from portfolio_manager.brokers.degiro.adapter import DegiroAdapter
+from portfolio_manager.brokers.ledger import CASH_COLUMNS, AccountLedger, CashKind
+from portfolio_manager.config.accounts import Account, Brokers
+
+ACCOUNT = Account('Portfolio CHF', Brokers.DEGIRO, 'config.json', 'CHF')
+DAYS = pd.bdate_range('2024-01-01', periods=10)
+
+
+def cash_event(booked, kind, value_date, currency, amount, instrument=np.nan, amount_base=np.nan) -> dict:
+    return {
+        'booked': pd.Timestamp(booked),
+        'kind': kind,
+        'value_date': pd.Timestamp(value_date),
+        'instrument': instrument,
+        'currency': currency,
+        'amount': amount,
+        'amount_base': amount_base,
+    }
+
+
+def ledger() -> AccountLedger:
+    # a CHF account: a CHF stock (100) and a USD stock (50, at 0.90 CHF), bought on the third day
+    trades = pd.DataFrame(
+        {
+            'day': [DAYS[2], DAYS[2]],
+            'instrument': [1, 2],
+            'units': [10.0, 4.0],
+            'amount_base': [-1000.0, -180.0],
+            'fees_base': [-1.0, -1.0],
+        },
+        index=[DAYS[2] + pd.Timedelta(hours=10)] * 2,
+    )
+    cash = pd.DataFrame(
+        [
+            cash_event('2024-01-01 09:00', CashKind.DEPOSIT, '2024-01-01', 'CHF', 5000.0),  # before the first trade
+            cash_event('2024-01-08 09:00', CashKind.DEPOSIT, '2024-01-08', 'CHF', 1000.0),
+            cash_event('2024-01-09 05:00', CashKind.DIVIDEND, '2024-01-08', 'USD', 10.0, instrument=2),  # no rate
+            cash_event('2024-01-10 05:00', CashKind.DIVIDEND, '2024-01-09', 'USD', 10.0, 2, amount_base=8.5),
+            cash_event('2024-01-02 05:00', CashKind.ACCOUNT_COST, '2023-12-29', 'USD', -1.0),  # before the backtest
+        ]
+    ).set_index('booked')[CASH_COLUMNS]
+    return AccountLedger(
+        trades=trades,
+        cash=cash,
+        instruments=pd.DataFrame({'symbol': ['CH1', 'US2'], 'currency': ['CHF', 'USD']}, index=[1, 2]),
+        prices=pd.DataFrame({1: 100.0, 2: 50.0}, index=DAYS),
+        fx_rates=pd.DataFrame({'USD/CHF': 0.90, 'CHF/CHF': 1.0}, index=DAYS),
+    )
+
+
+def test_backtest_of_a_ledger():
+    data = backtest_ledger(ACCOUNT, ledger())
+    assert data.nav.index[0] == DAYS[1]  # from the day before the first trade
+    assert data.units[1].iloc[-1] == 10.0 and data.units[2].iloc[-1] == 4.0
+    assert data.prices[2].iloc[-1] == pytest.approx(45.0)  # in the base currency
+    # a dividend without an amount in the base currency at the market rate, one with it at its own
+    assert data.dividends[2].sum() == pytest.approx(9.0 + 8.5)
+    assert data.account_costs.sum() == pytest.approx(-0.90)  # on the first day
+    assert data.account_costs.iloc[0] == pytest.approx(-0.90)
+    # the first deposit is the initial cash, the second one a deposit of the backtest
+    assert data.deposits.sum() == 1000.0
+    cash = 5000.0 - 1000.0 - 180.0 - 2.0 + 1000.0 + 9.0 + 8.5 - 0.90
+    assert data.units['Cash'].iloc[-1] == pytest.approx(cash)
+    assert data.nav.iloc[-1] == pytest.approx(cash + 10 * 100.0 + 4 * 45.0)
+    assert data.id_symbol_map == {1: 'CH1', 2: 'US2'}
+
+
+def test_cash_events_of_a_kind():
+    deposits = ledger().cash_of(CashKind.DEPOSIT)
+    assert deposits['amount'].tolist() == [5000.0, 1000.0]
+
+
+def test_adapter_of_each_broker():
+    assert isinstance(broker_adapter(ACCOUNT), DegiroAdapter)
+    other = Account('Other', SimpleNamespace(value='Other broker'), 'other.json', 'CHF')
+    with pytest.raises(NotImplementedError, match='Other broker'):
+        broker_adapter(other)

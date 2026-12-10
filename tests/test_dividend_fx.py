@@ -1,8 +1,8 @@
 import pandas as pd
 import pytest
 
-from portfolio_manager.backtest.workflows import _dividends_to_base_currency
 from portfolio_manager.brokers.degiro.dividend_fx import dividend_conversions, realized_rates
+from portfolio_manager.brokers.degiro.ledger import _dividends_in_base_currency
 
 T = pd.Timestamp
 
@@ -112,12 +112,11 @@ def test_dividends_in_the_base_currency_with_the_conversions():
     dividends = statement(
         [(T('2024-06-27 05:40'), 13.83, 'USD', 1, '2024-06-26'), (T('2024-06-27 06:00'), 50.0, 'CHF', 3, '2024-06-26')]
     )
-    dividends['Date'] = [T('2024-06-26'), T('2024-06-26')]
     fx_rates = pd.DataFrame({'USD/CHF': [0.90], 'CHF/CHF': [1.0]}, index=[T('2024-06-26')])
     conversions = dividend_conversions(
         conversion_lines([(T('2024-06-28 05:58'), 13.83, 'USD', 12.40)]), NO_TRADES, 'CHF'
     )
-    result = _dividends_to_base_currency(dividends.copy(), fx_rates, 'CHF', conversions)
-    assert result['amount_base_currency'].tolist() == pytest.approx([12.40, 50.0])
-    market = _dividends_to_base_currency(dividends.copy(), fx_rates, 'CHF')  # without conversions: market rates
-    assert market['amount_base_currency'].tolist() == pytest.approx([13.83 * 0.90, 50.0])
+    result = _dividends_in_base_currency(dividends, conversions, fx_rates, 'CHF')
+    assert result.tolist() == pytest.approx([12.40, 50.0])
+    market = _dividends_in_base_currency(dividends, conversions.iloc[:0], fx_rates, 'CHF')  # without: market rates
+    assert market.tolist() == pytest.approx([13.83 * 0.90, 50.0])

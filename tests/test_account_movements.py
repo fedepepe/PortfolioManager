@@ -1,12 +1,8 @@
 import pandas as pd
 import pytest
 
-from portfolio_manager.backtest.workflows import (
-    adjust_tx_for_splits,
-    product_changes,
-    split_multipliers,
-    warn_stale_prices,
-)
+from portfolio_manager.backtest.workflows import warn_stale_prices
+from portfolio_manager.brokers.degiro.ledger import adjust_tx_for_splits, product_changes, split_multipliers
 from portfolio_manager.brokers.degiro.transactions import TxHistFields as F
 
 

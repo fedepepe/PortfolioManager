@@ -57,23 +57,22 @@ def test_nan_target_weights_keep_units_in_minimal_rebalance(prices):
 
 
 def test_account_replays_trades_dividends_and_deposits(prices):
-    from portfolio_manager.brokers.degiro.transactions import TxHistFields as F
     from portfolio_manager.config.accounts import Account, Brokers
 
     prices = prices.iloc[:30, :2]
     days = prices.index
     trades = pd.DataFrame(
-        [{'Date': days[2], F.product_id: 'A0', F.quantity: 10, F.price: 100.0, F.total: -1000.0}]
-    ).assign(**{F.total_in_base_currency: -1000.0, F.total_fees_in_base_currency: -2.0})
-    dividends = pd.DataFrame({'Date': [days[10]], F.product_id: ['A0'], 'amount_base_currency': [5.0]})
-    deposits = pd.DataFrame({'Date': [days[0], days[20]], 'change': [2000.0, 500.0]})
+        {'day': [days[2]], 'instrument': ['A0'], 'units': [10.0], 'amount_base': [-1000.0], 'fees_base': [-2.0]}
+    )
+    dividends = pd.DataFrame({'day': [days[10]], 'instrument': ['A0'], 'amount_base': [5.0]})
+    deposits = pd.DataFrame({'day': [days[0], days[20]], 'amount_base': [2000.0, 500.0]})
     data = backtest_portfolio(
         prices_df=prices,
         account=Account('Portfolio EUR', Brokers.DEGIRO, 'config_2.json', 'EUR'),
-        tx_hist_df=trades,
+        trades_df=trades,
         initial_cash_balance=0.0,
-        div_hist_df=dividends,
-        dep_hist_df=deposits,
+        dividends_df=dividends,
+        deposits_df=deposits,
     )
     assert data.units['A0'].iloc[-1] == 10
     assert data.units['Cash'].iloc[-1] == pytest.approx(2000.0 - 1000.0 - 2.0 + 5.0 + 500.0)

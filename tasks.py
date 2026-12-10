@@ -39,7 +39,7 @@ def add_account_task(args: argparse.Namespace):
 
 def connect_account(args: argparse.Namespace):
     """Log in to the broker: save the base currency of the account and the currency pairs (no other download)."""
-    from portfolio_manager.brokers.degiro.connection import connect_account as connect
+    from portfolio_manager.brokers.base import connect_account as connect
 
     for account in selected_accounts(args):
         account = connect(account)

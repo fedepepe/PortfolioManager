@@ -7,7 +7,7 @@ import dash_bootstrap_components as dbc
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
-from dash import Input, Output, State, callback, dcc, html, no_update
+from dash import Input, Output, State, callback, ctx, dcc, html, no_update
 from dash.exceptions import PreventUpdate
 
 from portfolio_manager.analytics.instruments import prices_to_base_curr
@@ -16,12 +16,19 @@ from portfolio_manager.analytics.price_updates import user_download
 from portfolio_manager.backtest.portfolio import PortfolioBacktestData
 from portfolio_manager.config.accounts import Account, get_account, list_accounts
 from portfolio_manager.dashboard.common import (
+    ALL_WINDOW,
     LAYOUT_TEMPLATE,
     card_wrapper,
     compute_corr_mat,
     get_fig_empty,
+    in_window,
     loading_wrapper,
     metrics_table,
+    window_buttons,
+    window_choice,
+    window_id,
+    window_returns,
+    with_window_return,
 )
 from portfolio_manager.dashboard.data_service import (
     available_update,
@@ -47,10 +54,16 @@ PIE_LEGEND = dict(orientation='v', x=1.02, xanchor='left', y=0.5, yanchor='middl
 
 
 # DASHBOARD
-def figure_card(graph_id: str, position: str) -> html.Div:
-    """A figure in its card, at its place in the grid of the page (position: its class in assets/portfolio.css)."""
+def figure_card(graph_id: str, position: str, windows: bool = False) -> html.Div:
+    """A figure in its card, at its place in the grid of the page (position: its class in assets/portfolio.css); with
+    windows, the buttons of its time windows above it.
+    """
     graph = dcc.Graph(id=graph_id, figure=get_fig_empty())
-    return html.Div(loading_wrapper(card_wrapper(graph)), className=f'pf-card {position}')
+    if windows:  # the spinner over the chart only, the buttons stay visible
+        card = card_wrapper([window_buttons(graph_id), loading_wrapper(graph)])
+    else:
+        card = loading_wrapper(card_wrapper(graph))
+    return html.Div(card, className=f'pf-card {position}')
 
 
 def build_content_portfolio(account: Account):
@@ -87,7 +100,7 @@ def build_content_portfolio(account: Account):
                     # two cards per row, four on wide screens (assets/portfolio.css)
                     className='pf-grid',
                     children=[
-                        figure_card('fig_navs', 'pf-nav'),
+                        figure_card('fig_navs', 'pf-nav', windows=True),
                         html.Div(
                             loading_wrapper(card_wrapper(html.Div(id='table_perf'))), className='pf-card pf-metrics'
                         ),
@@ -107,6 +120,7 @@ def build_content_portfolio(account: Account):
                                         searchable=True,
                                         clearable=True,
                                     ),
+                                    window_buttons('fig_instr_adj_close'),
                                     loading_wrapper(
                                         dcc.Graph(id='fig_instr_adj_close', figure=get_fig_instr_adj_close())
                                     ),
@@ -124,10 +138,13 @@ def build_content_portfolio(account: Account):
 
 
 # CUMULATIVE TIME-WEIGHTED RETURN LINE PLOT
-def get_fig_cum_time_weighted_returns(pf_data: PortfolioData, bm_data: PortfolioBacktestData) -> go.Figure:
+def get_fig_cum_time_weighted_returns(
+    pf_data: PortfolioData, bm_data: PortfolioBacktestData, window: str = ALL_WINDOW
+) -> go.Figure:
     """Cumulative time-weighted return of the portfolio (without the effect of deposits and withdrawals) and of its
-    benchmark, from the first day.
+    benchmark over the time window, from 0% on its first day; the legend with the return over the window.
     """
+    end = pf_data.hist_data.cum_time_weighted_return.dropna().index[-1]
     fig = go.Figure(
         layout=go.Layout(
             xaxis_title=dict(text='Date'),
@@ -137,12 +154,12 @@ def get_fig_cum_time_weighted_returns(pf_data: PortfolioData, bm_data: Portfolio
         ),
     )
     for label, data in [('Portfolio', pf_data.hist_data), ('Benchmark', bm_data)]:
-        returns = data.cum_time_weighted_return
+        returns = window_returns(data.cum_time_weighted_return.add(1.0), window, end)
         fig.add_trace(
             go.Scatter(
                 x=returns.index,
                 y=returns.values,
-                name=label,
+                name=with_window_return(label, returns),
                 mode='lines',
                 hovertemplate='%{x|%Y/%m/%d}: %{y:.2%}<extra></extra>',
             )
@@ -285,9 +302,31 @@ def select_account(account_name: str) -> str:
     return account_name
 
 
-# draw the portfolio figures (also when the page is loaded and after an update)
+# draw the cumulative returns over the selected window (also when the page is loaded and after an update)
 @callback(
     Output('fig_navs', 'figure'),
+    Output(window_id('fig_navs'), 'options'),
+    Output(window_id('fig_navs'), 'value'),
+    Input('dropdown-portfolio', 'value'),
+    Input('store-data-version', 'data'),
+    Input(window_id('fig_navs'), 'value'),
+)
+def render_cum_returns(account_name: str, data_version, window: str | None) -> tuple:
+    """The cumulative returns of the portfolio and its benchmark over the window, its buttons the windows the
+    portfolio's history covers (All if it does not cover the selected one); empty without data.
+    """
+    account = get_account(account_name)
+    if missing_data(account, NO_DATA_HINT) is not None:
+        return get_fig_empty(), [], no_update
+    pf_data = get_portfolio_data(account)
+    shown, options, value = window_choice(window, pf_data.hist_data.cum_time_weighted_return.dropna().index)
+    fig = get_fig_cum_time_weighted_returns(pf_data, get_benchmark_data(account), shown)
+    # the zoom is kept while the account and the window stay the same
+    return fig.update_layout(uirevision=f'{account_name} {shown}'), options, value or no_update
+
+
+# draw the other portfolio figures (also when the page is loaded and after an update)
+@callback(
     Output('fig_comp', 'figure'),
     Output('fig_corr', 'figure'),
     Output('fig_risk_contrib', 'figure'),
@@ -313,7 +352,7 @@ def render_portfolio(account_name: str, data_version) -> tuple:
     if missing is not None:
         not_connected = account is None or account.currency is None
         return (
-            *([get_fig_empty()] * 6),
+            *([get_fig_empty()] * 5),
             None,
             dbc.Alert(missing, color='info', className='mt-4'),
             {'display': 'none'},
@@ -323,9 +362,7 @@ def render_portfolio(account_name: str, data_version) -> tuple:
             '',
         )
     pf_data = get_portfolio_data(account)
-    bm_data = get_benchmark_data(account)
     figs = (
-        get_fig_cum_time_weighted_returns(pf_data, bm_data),
         get_fig_allocation(pf_data),
         get_fig_corr(pf_data),
         get_fig_risk_contrib(pf_data),
@@ -394,23 +431,29 @@ def search_instruments(search_value: str | None, value: str | None, options: lis
 # update instrument chart with the selected instrument
 @callback(
     Output('fig_instr_adj_close', 'figure'),
+    Output(window_id('fig_instr_adj_close'), 'options'),
+    Output(window_id('fig_instr_adj_close'), 'value'),
     Input('dropdown_instr', 'value'),
+    Input(window_id('fig_instr_adj_close'), 'value'),
     State('dropdown-portfolio', 'value'),
     prevent_initial_call=True,
 )
-def update_instr_adj_close_fig(ticker: str | None, account_name: str) -> go.Figure:
-    """Chart of the adjusted prices of the instrument picked in the search."""
+def update_instr_adj_close_fig(ticker: str | None, window: str | None, account_name: str) -> tuple:
+    """Chart of the adjusted prices of the instrument picked in the search over the window, in its currency and in the
+    account's, the legend with the return over the window; its history is brought up to date when it is picked (not
+    when the window changes).
+    """
     if not ticker:  # cleared selection
-        return get_fig_instr_adj_close()
+        return get_fig_instr_adj_close(), [], no_update
     account = get_account(account_name)
     instruments = query_yahoo_instruments([ticker])
     if instruments.empty:
-        return get_fig_instr_adj_close(title=f'No instrument found for "{ticker}"')
+        return get_fig_instr_adj_close(title=f'No instrument found for "{ticker}"'), [], no_update
     info = instruments.loc[ticker]
     name = next((n for n in (info['name_long'], info['name_short']) if isinstance(n, str) and n), ticker)
     currency = listing_currencies([ticker]).get(ticker, info['currency'])  # corrected if Yahoo reports a wrong one
     # bring the stored history of the selected listing up to date (the whole history the first time)
-    if is_yahoo_reachable():
+    if ctx.triggered_id == 'dropdown_instr' and is_yahoo_reachable():
         try:
             with user_download():
                 refresh_history(ticker)
@@ -418,8 +461,10 @@ def update_instr_adj_close_fig(ticker: str | None, account_name: str) -> go.Figu
             logger.warning('Yahoo Finance download failed for %s: %s', ticker, e)
     df = load_adjusted_closes([ticker])
     if df.empty:
-        return get_fig_instr_adj_close(title=f'No price history found for {name} ({ticker})')
+        return get_fig_instr_adj_close(title=f'No price history found for {name} ({ticker})'), [], no_update
     df_base = prices_to_base_curr(account=account, price_df=df, curr_info=[currency])
+    prices = df.iloc[:, 0].dropna()
+    shown, options, value = window_choice(window, prices.index)
     fig = go.Figure(
         layout=go.Layout(
             xaxis_title=dict(text='Date'),
@@ -427,25 +472,23 @@ def update_instr_adj_close_fig(ticker: str | None, account_name: str) -> go.Figu
             template=LAYOUT_TEMPLATE,
             title=name,
             showlegend=True,
+            uirevision=f'{ticker} {shown}',  # the zoom is kept while the instrument and the window stay the same
         )
     )
-    fig.add_trace(
-        go.Scatter(
-            x=df.index,
-            y=df.iloc[:, 0],
-            name=f'{df.columns[0]} [{currency}]',
-            mode='lines',
-            hovertemplate='%{x|%Y/%m/%d}: %{y}<extra></extra>',
-        )
-    )
-    if not df_base.empty:
+    series = [(prices, currency)]
+    if not df_base.empty and currency != account.currency:  # in the account's currency too, if it differs
+        series.append((df_base.iloc[:, 0].dropna(), account.currency))
+    for values, curr in series:
+        values = in_window(values, shown, prices.index[-1])
+        if values.empty:
+            continue
         fig.add_trace(
             go.Scatter(
-                x=df_base.index,
-                y=df_base.iloc[:, 0],
-                name=f'{df.columns[0]} [{account.currency}]',
+                x=values.index,
+                y=values.values,
+                name=with_window_return(f'{df.columns[0]} [{curr}]', values / values.iloc[0] - 1.0),
                 mode='lines',
                 hovertemplate='%{x|%Y/%m/%d}: %{y}<extra></extra>',
             )
         )
-    return fig
+    return fig, options, value or no_update

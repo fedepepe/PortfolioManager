@@ -1,0 +1,29 @@
+/* Time windows of the time-series charts (common.window_buttons): a row of joined buttons at the top left. */
+
+.window-buttons {
+    display: inline-flex;
+    flex-wrap: wrap;
+    margin-bottom: 0.25rem;
+}
+
+/* each button is a radio item: no indentation of the check box, joined borders */
+.window-buttons .form-check {
+    padding-left: 0;
+    margin: 0;
+}
+
+.window-buttons .btn {
+    padding: 0.1rem 0.5rem;
+    font-size: 0.8rem;
+}
+
+.window-buttons .form-check:not(:first-child) .btn {
+    border-top-left-radius: 0;
+    border-bottom-left-radius: 0;
+    margin-left: -1px;
+}
+
+.window-buttons .form-check:not(:last-child) .btn {
+    border-top-right-radius: 0;
+    border-bottom-right-radius: 0;
+}

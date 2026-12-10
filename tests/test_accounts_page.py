@@ -144,7 +144,7 @@ def render(client, output: str, dropdown: str, account_name: str) -> dict:
 )
 def test_portfolio_page_without_data(client, currency, message, update_disabled):
     add_account('Portfolio CHF', Brokers.DEGIRO, currency=currency)
-    portfolio = render(client, 'fig_navs.figure', 'dropdown-portfolio', 'Portfolio CHF')
+    portfolio = render(client, 'fig_comp.figure', 'dropdown-portfolio', 'Portfolio CHF')
     assert message in json.dumps(portfolio['portfolio-message'])
     assert portfolio['portfolio-figures']['style'] == {'display': 'none'}
     assert portfolio['button-update']['disabled'] is update_disabled
@@ -178,5 +178,5 @@ def test_update_time_of_the_selected_account(client, monkeypatch):
     assert service.last_update_text(account, now) == 'Updated on Fri 20 Nov at 18:42'
     # an account without data shows none (not the time of the account shown before)
     monkeypatch.setattr(service, 'tables_version', lambda folder: 0.0)
-    page = render(client, 'fig_navs.figure', 'dropdown-portfolio', 'Portfolio CHF')
+    page = render(client, 'fig_comp.figure', 'dropdown-portfolio', 'Portfolio CHF')
     assert page['update-status']['children'] == ''

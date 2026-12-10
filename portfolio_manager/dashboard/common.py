@@ -76,6 +76,97 @@ def metrics_table(risk_metrics_dct: dict[str, PD_DATA_TYPES | None], currency: s
     return html.Table([html.Thead(header), html.Tbody(rows)], className='metrics-table')
 
 
+# TIME WINDOWS OF THE TIME-SERIES CHARTS: buttons above the chart; the series cut to the window, returns from 0%
+ALL_WINDOW = 'All'
+YTD_WINDOW = 'YtD'
+TIME_WINDOWS = {
+    '1M': pd.DateOffset(months=1),
+    '3M': pd.DateOffset(months=3),
+    '6M': pd.DateOffset(months=6),
+    '1Y': pd.DateOffset(years=1),
+    '3Y': pd.DateOffset(years=3),
+    '5Y': pd.DateOffset(years=5),
+    '10Y': pd.DateOffset(years=10),
+    YTD_WINDOW: None,
+    ALL_WINDOW: None,
+}
+
+
+def window_id(graph_id: str) -> str:
+    """Id of the window buttons of a chart."""
+    return f'{graph_id}-window'
+
+
+def window_buttons(graph_id: str) -> dbc.RadioItems:
+    """The time windows of a chart as a row of buttons (assets/windows.css), the selected one highlighted; filled by
+    the chart's callback with the windows its history covers (window_choice), remembered while the browser is open.
+    """
+    return dbc.RadioItems(
+        id=window_id(graph_id),
+        options=[],
+        value=ALL_WINDOW,
+        className='btn-group window-buttons',
+        inputClassName='btn-check',
+        labelClassName='btn btn-outline-secondary btn-sm',
+        labelCheckedClassName='active',
+        persistence=True,
+        persistence_type='session',
+    )
+
+
+def window_start(window: str, end: pd.Timestamp) -> pd.Timestamp | None:
+    """The day whose close the window's returns start from: a period before the end, the last day of the previous
+    year (YtD) or none (All: the whole history).
+    """
+    if window == YTD_WINDOW:
+        return pd.Timestamp(end.year - 1, 12, 31)
+    offset = TIME_WINDOWS.get(window)
+    return None if offset is None else end - offset
+
+
+def available_windows(index: pd.DatetimeIndex) -> list[str]:
+    """The windows a history covers entirely (All always, none without history)."""
+    if len(index) == 0:
+        return []
+    first, end = index.min(), index.max()
+    return [w for w in TIME_WINDOWS if w == ALL_WINDOW or first <= window_start(w, end)]
+
+
+def window_choice(window: str | None, index: pd.DatetimeIndex) -> tuple[str, list[dict], str | None]:
+    """For a chart's callback: the window to draw (All if the history does not cover the selected one), the options of
+    its buttons and the new value of the buttons (None: unchanged, so that the browser keeps remembering the choice).
+    """
+    windows = available_windows(index)
+    shown = window if window in windows else ALL_WINDOW
+    return shown, [{'label': w, 'value': w} for w in windows], (shown if shown != window else None)
+
+
+def in_window(data: pd.Series | pd.DataFrame, window: str, end: pd.Timestamp) -> pd.Series | pd.DataFrame:
+    """The rows of the window up to end, from the last day on or before its start (the base of its returns); all of
+    them if the data starts later.
+    """
+    data = data.loc[:end]
+    start = window_start(window, end)
+    if start is None:
+        return data
+    before = data.index[data.index <= start]
+    return data.loc[before[-1] :] if len(before) else data
+
+
+def window_returns(levels: pd.Series, window: str, end: pd.Timestamp) -> pd.Series:
+    """Cumulative returns over the window, 0% on its base day: levels are values growing with the returns (NAV,
+    prices, 1 + cumulative return).
+    """
+    levels = in_window(levels.dropna(), window, end)
+    return levels / levels.iloc[0] - 1.0 if len(levels) else levels
+
+
+def with_window_return(label: str, returns: pd.Series) -> str:
+    """A legend entry with the return over the window, e.g. Portfolio +6.4%."""
+    returns = returns.dropna()
+    return f'{label} {returns.iloc[-1]:+.1%}' if len(returns) else label
+
+
 def compute_corr_mat(df) -> pd.DataFrame:
     """Correlation matrix of the columns of df, lower triangle only, rows in reverse order."""
     corr_mat = df.corr()

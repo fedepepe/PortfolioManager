@@ -13,11 +13,12 @@ from datetime import datetime
 
 import dash_ag_grid as dag
 import dash_bootstrap_components as dbc
+import pandas as pd
 import plotly.graph_objects as go
 from dash import ALL, MATCH, Input, Output, State, callback, ctx, dcc, html, no_update
 from dash.exceptions import PreventUpdate
 
-from portfolio_manager.analytics.metrics import Metrics
+from portfolio_manager.analytics.metrics import CUM_TWR_LABEL, Metrics
 from portfolio_manager.analytics.price_updates import UPDATER, status_text, user_download
 from portfolio_manager.analytics.saa import split_values
 from portfolio_manager.backtest.saa import BENCHMARK_LABEL, PORTFOLIO_LABEL, backtest_allocation
@@ -31,11 +32,18 @@ from portfolio_manager.config.allocations import (
     percent_text,
 )
 from portfolio_manager.dashboard.common import (
+    ALL_WINDOW,
     LAYOUT_TEMPLATE,
     card_wrapper,
     get_fig_empty,
+    in_window,
     loading_wrapper,
     metrics_table,
+    window_buttons,
+    window_choice,
+    window_id,
+    window_returns,
+    with_window_return,
 )
 from portfolio_manager.dashboard.saa_data import (
     ALLOCATION_LABEL,
@@ -307,13 +315,17 @@ def backtest_section() -> html.Div:
                 className='mb-3',
             ),
             html.Div(id='saa-backtest-info', className='mb-2'),
-            loading_wrapper(card_wrapper(dcc.Graph(id='saa-fig-navs', figure=get_fig_empty()))),
+            card_wrapper(
+                [window_buttons('saa-fig-navs'), loading_wrapper(dcc.Graph(id='saa-fig-navs', figure=get_fig_empty()))]
+            ),
             html.Br(),
             # the metrics and the weights one above the other, side by side on wide screens (assets/saa.css)
             html.Div(
                 [
                     card_wrapper(html.Div(id='saa-metrics')),
-                    card_wrapper(dcc.Graph(id='saa-fig-weights', figure=get_fig_empty())),
+                    card_wrapper(
+                        [window_buttons('saa-fig-weights'), dcc.Graph(id='saa-fig-weights', figure=get_fig_empty())]
+                    ),
                 ],
                 className='saa-backtest-grid',
             ),
@@ -575,34 +587,45 @@ def shown_order(labels) -> list[str]:
     return sorted(labels, key=lambda label: order.index(label) if label in order else len(order))
 
 
-def get_fig_saa_navs(backtest: SavedBacktest, name: str) -> go.Figure:
-    """The allocation (under its name), the benchmark and the portfolio, each starting at 100."""
+def get_fig_saa_navs(backtest: SavedBacktest, name: str, window: str = ALL_WINDOW) -> go.Figure:
+    """The cumulative returns of the allocation (under its name), the benchmark and the portfolio over the time
+    window, each from 0% on its first day; the legend with the return over the window.
+    """
     fig = go.Figure(
         layout=go.Layout(
             template=LAYOUT_TEMPLATE,
-            yaxis_title=dict(text='NAV'),
+            yaxis=dict(title=dict(text=CUM_TWR_LABEL), tickformat='.0%'),
             legend=dict(orientation='h', yanchor='bottom', y=1.0, xanchor='right', x=1),
             margin=dict(t=40),  # no title: the legend only above the chart
         )
     )
+    end = backtest.navs.index[-1]
     for label in shown_order(backtest.navs.columns):
-        series = backtest.navs[label].dropna()
+        returns = window_returns(backtest.navs[label], window, end)
         fig.add_trace(
             go.Scatter(
-                x=series.index,
-                y=series.values,
-                name=name if label == ALLOCATION_LABEL else label,
+                x=returns.index,
+                y=returns.values,
+                name=with_window_return(name if label == ALLOCATION_LABEL else label, returns),
                 mode='lines',
-                hovertemplate='%{x|%Y/%m/%d}: %{y:.1f}<extra></extra>',
+                hovertemplate='%{x|%Y/%m/%d}: %{y:.2%}<extra></extra>',
             )
         )
     return fig
 
 
-def get_fig_saa_weights(backtest: SavedBacktest) -> go.Figure:
-    """Weight of each instrument and of the cash at each month end; hovering shows all the weights of a month."""
+def saa_monthly_weights(backtest: SavedBacktest) -> pd.DataFrame:
+    """The weights at each month end, the instruments ever held (above 0.01%) and the cash."""
     weights = backtest.weights.resample('M').last().dropna(how='all')
-    weights = weights.loc[:, (weights.abs() > 1e-4).any()]
+    return weights.loc[:, (weights.abs() > 1e-4).any()]
+
+
+def get_fig_saa_weights(backtest: SavedBacktest, window: str = ALL_WINDOW) -> go.Figure:
+    """Weight of each instrument and of the cash at each month end over the time window; hovering shows all the
+    weights of a month.
+    """
+    weights = saa_monthly_weights(backtest)
+    weights = in_window(weights, window, weights.index[-1])  # all the instruments: the same colours in every window
     fig = go.Figure(
         layout=go.Layout(
             template=LAYOUT_TEMPLATE,
@@ -1264,27 +1287,43 @@ def run_backtest(request, submitted, cancelled, data: dict, account_name: str) -
     Output('saa-fig-weights', 'figure'),
     Output('saa-metrics', 'children'),
     Output('saa-backtest-info', 'children'),
+    Output(window_id('saa-fig-navs'), 'options'),
+    Output(window_id('saa-fig-navs'), 'value'),
+    Output(window_id('saa-fig-weights'), 'options'),
+    Output(window_id('saa-fig-weights'), 'value'),
     Input('saa-tabs', 'active_tab'),
     Input('saa-backtest-version', 'data'),
     Input('saa-loaded', 'data'),
+    Input(window_id('saa-fig-navs'), 'value'),
+    Input(window_id('saa-fig-weights'), 'value'),
     State('saa-allocation', 'data'),
     State('saa-account', 'value'),
 )
-def draw_backtest(active_tab: str, version, loaded, data: dict | None, account_name: str) -> tuple:
-    """Step 4 from the saved backtest of the allocation, drawn when it is shown."""
+def draw_backtest(
+    active_tab: str,
+    version,
+    loaded,
+    navs_window: str | None,
+    weights_window: str | None,
+    data: dict | None,
+    account_name: str,
+) -> tuple:
+    """Step 4 from the saved backtest of the allocation, drawn when it is shown; each chart over its time window
+    (its buttons: the windows its history covers).
+    """
     if active_tab != 'backtest' or data is None:
         raise PreventUpdate
     allocation = _allocation(data)
     backtest = saved_backtest(get_account(account_name), allocation.name) if allocation.name else None
     if backtest is None:
         message = dbc.Alert('No backtest of this allocation yet: press "Run backtest".', color='info')
-        return get_fig_empty(), get_fig_empty(), None, message
+        return get_fig_empty(), get_fig_empty(), None, message, [], no_update, [], no_update
     computed = f'{datetime.fromtimestamp(backtest.saved_at):%Y-%m-%d %H:%M}' if backtest.saved_at else 'unknown'
     start, end = backtest.weights.index[0], backtest.navs.index[-1]
     compared = backtest.navs.index[0]
     comparison = (
         f' Compared with the benchmark and the portfolio from {compared:%Y-%m-%d}, the first day all three have data'
-        ' (each at 100 that day).'
+        ' (each from 0% that day).'
         if compared > start
         else ''
     )
@@ -1297,5 +1336,21 @@ def draw_backtest(active_tab: str, version, loaded, data: dict | None, account_n
     shown = shown_order(backtest.metrics)
     tables = {metrics_label(backtest, k, allocation.name): backtest.metrics[k] for k in shown}
     metrics = metrics_table(tables, currency=get_account(account_name).currency)
-    figs = (get_fig_saa_navs(backtest, allocation.name), get_fig_saa_weights(backtest))
-    return *(f.update_layout(uirevision=f'{account_name} {allocation.name}') for f in figs), metrics, info
+    navs_shown, navs_options, navs_value = window_choice(navs_window, backtest.navs.index)
+    weights_shown, weights_options, weights_value = window_choice(weights_window, saa_monthly_weights(backtest).index)
+    # the zoom of each chart is kept while the account, the allocation and its window stay the same
+    revision = f'{account_name} {allocation.name}'
+    fig_navs = get_fig_saa_navs(backtest, allocation.name, navs_shown).update_layout(
+        uirevision=f'{revision} {navs_shown}'
+    )
+    fig_weights = get_fig_saa_weights(backtest, weights_shown).update_layout(uirevision=f'{revision} {weights_shown}')
+    return (
+        fig_navs,
+        fig_weights,
+        metrics,
+        info,
+        navs_options,
+        navs_value or no_update,
+        weights_options,
+        weights_value or no_update,
+    )

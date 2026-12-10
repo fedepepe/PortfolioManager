@@ -5,9 +5,9 @@ import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 import plotly.io as pio
-from dash import dcc, html
+from dash import dcc, html, no_update
 
-from portfolio_manager.analytics.metrics import Metrics, to_str_risk_metrics
+from portfolio_manager.analytics.metrics import CUM_TWR_LABEL, Metrics, to_str_risk_metrics
 from portfolio_manager.storage.files import PD_DATA_TYPES
 
 # Styling
@@ -42,6 +42,11 @@ def card_wrapper(children) -> dbc.Card:
 def get_fig_empty() -> go.Figure:
     """Empty figure, shown until the real one is drawn."""
     return go.Figure(layout=go.Layout(template=LAYOUT_TEMPLATE))
+
+
+def with_ui_revision(fig: go.Figure, *parts) -> go.Figure:
+    """Keep the zoom and the legend state across redraws while the parts (account, window, ...) stay the same."""
+    return fig.update_layout(uirevision=' '.join(str(part) for part in parts))
 
 
 # PERFORMANCE METRICS TABLE: one column per entry of risk_metrics_dct (label -> risk metrics, None if missing)
@@ -114,6 +119,26 @@ def window_buttons(graph_id: str) -> dbc.RadioItems:
     )
 
 
+WINDOW_HEADER_MARGIN = 40  # pixels: top margin of a chart with time windows, where its buttons and title are
+
+
+def title_id(graph_id: str) -> str:
+    """Id of the title of a chart with time windows (its callbacks may change it)."""
+    return f'{graph_id}-title'
+
+
+def windowed_graph(graph_id: str, figure: go.Figure | None = None, title: str = '') -> html.Div:
+    """A chart with its time-window buttons and its title at the top left, over the chart's top margin (keep it at
+    least WINDOW_HEADER_MARGIN); the spinner over the chart only, the buttons stay visible (assets/windows.css).
+    """
+    graph = dcc.Graph(id=graph_id, figure=figure if figure is not None else get_fig_empty())
+    header = html.Div(
+        [window_buttons(graph_id), html.Span(title, id=title_id(graph_id), className='window-title')],
+        className='window-header',
+    )
+    return html.Div([header, loading_wrapper(graph)], className='windowed-graph')
+
+
 def window_start(window: str, end: pd.Timestamp) -> pd.Timestamp | None:
     """The day whose close the window's returns start from: a period before the end, the last day of the previous
     year (YtD) or none (All: the whole history).
@@ -132,13 +157,14 @@ def available_windows(index: pd.DatetimeIndex) -> list[str]:
     return [w for w in TIME_WINDOWS if w == ALL_WINDOW or first <= window_start(w, end)]
 
 
-def window_choice(window: str | None, index: pd.DatetimeIndex) -> tuple[str, list[dict], str | None]:
+def window_choice(window: str | None, index: pd.DatetimeIndex) -> tuple[str, list[dict], str]:
     """For a chart's callback: the window to draw (All if the history does not cover the selected one), the options of
-    its buttons and the new value of the buttons (None: unchanged, so that the browser keeps remembering the choice).
+    its buttons and the new value of the buttons (no_update if unchanged, so that the browser keeps remembering the
+    choice).
     """
     windows = available_windows(index)
     shown = window if window in windows else ALL_WINDOW
-    return shown, [{'label': w, 'value': w} for w in windows], (shown if shown != window else None)
+    return shown, [{'label': w, 'value': w} for w in windows], (shown if shown != window else no_update)
 
 
 def in_window(data: pd.Series | pd.DataFrame, window: str, end: pd.Timestamp) -> pd.Series | pd.DataFrame:
@@ -153,18 +179,50 @@ def in_window(data: pd.Series | pd.DataFrame, window: str, end: pd.Timestamp) ->
     return data.loc[before[-1] :] if len(before) else data
 
 
-def window_returns(levels: pd.Series, window: str, end: pd.Timestamp) -> pd.Series:
-    """Cumulative returns over the window, 0% on its base day: levels are values growing with the returns (NAV,
-    prices, 1 + cumulative return).
+def returns_from_start(levels: pd.Series) -> pd.Series:
+    """Cumulative returns from the first value (0%): levels are values growing with the returns (NAV, prices,
+    1 + cumulative return).
     """
-    levels = in_window(levels.dropna(), window, end)
     return levels / levels.iloc[0] - 1.0 if len(levels) else levels
+
+
+def window_returns(levels: pd.Series, window: str, end: pd.Timestamp) -> pd.Series:
+    """Cumulative returns over the window, 0% on its base day (levels: see returns_from_start)."""
+    return returns_from_start(in_window(levels.dropna(), window, end))
 
 
 def with_window_return(label: str, returns: pd.Series) -> str:
     """A legend entry with the return over the window, e.g. Portfolio +6.4%."""
     returns = returns.dropna()
     return f'{label} {returns.iloc[-1]:+.1%}' if len(returns) else label
+
+
+def get_fig_cum_returns(levels: dict[str, pd.Series], window: str = ALL_WINDOW) -> go.Figure:
+    """Cumulative returns of the series (label -> levels, see returns_from_start) over the time window, each from 0% on
+    its first day, the legend with the return over the window; the window ends on the last day of the first series.
+    """
+    fig = go.Figure(
+        layout=go.Layout(
+            template=LAYOUT_TEMPLATE,
+            yaxis=dict(title=dict(text=CUM_TWR_LABEL), tickformat='.0%'),
+            # the legend on the right of the header line, the window buttons on its left (windowed_graph)
+            legend=dict(orientation='h', yanchor='bottom', y=1.0, xanchor='right', x=1),
+            margin=dict(t=WINDOW_HEADER_MARGIN),
+        )
+    )
+    end = next(iter(levels.values())).dropna().index[-1]
+    for label, series in levels.items():
+        returns = window_returns(series, window, end)
+        fig.add_trace(
+            go.Scatter(
+                x=returns.index,
+                y=returns.values,
+                name=with_window_return(label, returns),
+                mode='lines',
+                hovertemplate='%{x|%Y/%m/%d}: %{y:.2%}<extra></extra>',
+            )
+        )
+    return fig
 
 
 def compute_corr_mat(df) -> pd.DataFrame:

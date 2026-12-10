@@ -1,9 +1,30 @@
-/* Time windows of the time-series charts (common.window_buttons): a row of joined buttons at the top left. */
+/* Charts with time windows (common.windowed_graph): the window buttons, then the title, on one line at the top left,
+   over the chart's top margin (the legend of the return charts on the right of the same line). */
 
+.windowed-graph {
+    position: relative;
+}
+
+.window-header {
+    position: absolute;
+    top: 6px;
+    left: 8px;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    gap: 2rem; /* between the buttons and the title */
+}
+
+.window-title {
+    color: #f2f5fa; /* the colour of the titles of the dark plotly theme */
+    font-size: 17px;
+    white-space: nowrap;
+}
+
+/* a row of joined buttons */
 .window-buttons {
     display: inline-flex;
-    flex-wrap: wrap;
-    margin-bottom: 0.25rem;
+    flex-wrap: nowrap;
 }
 
 /* each button is a radio item: no indentation of the check box, joined borders */

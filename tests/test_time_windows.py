@@ -2,13 +2,16 @@ from types import SimpleNamespace
 
 import pandas as pd
 import pytest
+from dash import no_update
 
 from portfolio_manager.dashboard.common import (
     available_windows,
+    get_fig_cum_returns,
     in_window,
     window_choice,
     window_returns,
     window_start,
+    with_ui_revision,
     with_window_return,
 )
 from portfolio_manager.dashboard.portfolio_page import get_fig_cum_time_weighted_returns
@@ -38,7 +41,8 @@ def test_a_window_the_history_does_not_cover_falls_back_to_all():
     assert (shown, value) == ('All', 'All')
     assert [o['value'] for o in options] == ['1M', '3M', '6M', '1Y', 'YtD', 'All']
     # a covered window is kept, and the buttons are left alone (the browser keeps remembering the choice)
-    assert window_choice('1Y', short)[0::2] == ('1Y', None)
+    shown, _, value = window_choice('1Y', short)
+    assert shown == '1Y' and value is no_update
 
 
 def test_returns_from_the_close_before_the_window():
@@ -66,6 +70,15 @@ def test_legend_with_the_return_over_the_window():
     assert with_window_return('Portfolio', pd.Series([0.0, 0.0642])) == 'Portfolio +6.4%'
     assert with_window_return('Benchmark', pd.Series([0.0, -0.051])) == 'Benchmark -5.1%'
     assert with_window_return('Empty', pd.Series(dtype=float)) == 'Empty'
+
+
+def test_shared_cumulative_return_chart_ends_with_the_first_series():
+    later = pd.Series(1.0, index=HISTORY)
+    longer = pd.Series(2.0, index=pd.bdate_range(HISTORY[0], '2026-12-31'))  # e.g. a benchmark one day ahead
+    fig = get_fig_cum_returns({'Main': later, 'Other': longer}, '1M')
+    assert [trace.x[-1] for trace in fig.data] == [HISTORY[-1], HISTORY[-1]]
+    assert fig.layout.yaxis.tickformat == '.0%' and [t.name for t in fig.data] == ['Main +0.0%', 'Other +0.0%']
+    assert with_ui_revision(fig, 'Portfolio CHF', '1M').layout.uirevision == 'Portfolio CHF 1M'
 
 
 def growing(index: pd.DatetimeIndex, daily: float) -> pd.Series:

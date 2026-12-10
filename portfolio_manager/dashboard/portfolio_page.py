@@ -11,23 +11,27 @@ from dash import Input, Output, State, callback, ctx, dcc, html, no_update
 from dash.exceptions import PreventUpdate
 
 from portfolio_manager.analytics.instruments import prices_to_base_curr
-from portfolio_manager.analytics.metrics import CUM_TWR_LABEL, PerfDataTabs
+from portfolio_manager.analytics.metrics import PerfDataTabs
 from portfolio_manager.analytics.price_updates import user_download
 from portfolio_manager.backtest.portfolio import PortfolioBacktestData
 from portfolio_manager.config.accounts import Account, get_account, list_accounts
 from portfolio_manager.dashboard.common import (
     ALL_WINDOW,
     LAYOUT_TEMPLATE,
+    WINDOW_HEADER_MARGIN,
     card_wrapper,
     compute_corr_mat,
+    get_fig_cum_returns,
     get_fig_empty,
     in_window,
     loading_wrapper,
     metrics_table,
-    window_buttons,
+    returns_from_start,
+    title_id,
     window_choice,
     window_id,
-    window_returns,
+    windowed_graph,
+    with_ui_revision,
     with_window_return,
 )
 from portfolio_manager.dashboard.data_service import (
@@ -58,11 +62,10 @@ def figure_card(graph_id: str, position: str, windows: bool = False) -> html.Div
     """A figure in its card, at its place in the grid of the page (position: its class in assets/portfolio.css); with
     windows, the buttons of its time windows above it.
     """
-    graph = dcc.Graph(id=graph_id, figure=get_fig_empty())
-    if windows:  # the spinner over the chart only, the buttons stay visible
-        card = card_wrapper([window_buttons(graph_id), loading_wrapper(graph)])
+    if windows:
+        card = card_wrapper(windowed_graph(graph_id))
     else:
-        card = loading_wrapper(card_wrapper(graph))
+        card = loading_wrapper(card_wrapper(dcc.Graph(id=graph_id, figure=get_fig_empty())))
     return html.Div(card, className=f'pf-card {position}')
 
 
@@ -120,10 +123,7 @@ def build_content_portfolio(account: Account):
                                         searchable=True,
                                         clearable=True,
                                     ),
-                                    window_buttons('fig_instr_adj_close'),
-                                    loading_wrapper(
-                                        dcc.Graph(id='fig_instr_adj_close', figure=get_fig_instr_adj_close())
-                                    ),
+                                    windowed_graph('fig_instr_adj_close', get_fig_instr_adj_close()),
                                 ]
                             ),
                             className='pf-card pf-search',
@@ -144,27 +144,11 @@ def get_fig_cum_time_weighted_returns(
     """Cumulative time-weighted return of the portfolio (without the effect of deposits and withdrawals) and of its
     benchmark over the time window, from 0% on its first day; the legend with the return over the window.
     """
-    end = pf_data.hist_data.cum_time_weighted_return.dropna().index[-1]
-    fig = go.Figure(
-        layout=go.Layout(
-            xaxis_title=dict(text='Date'),
-            yaxis=dict(title=dict(text=CUM_TWR_LABEL), tickformat='.0%'),
-            template=LAYOUT_TEMPLATE,
-            legend=dict(orientation='h', yanchor='bottom', y=1.0, xanchor='right', x=1),
-        ),
-    )
-    for label, data in [('Portfolio', pf_data.hist_data), ('Benchmark', bm_data)]:
-        returns = window_returns(data.cum_time_weighted_return.add(1.0), window, end)
-        fig.add_trace(
-            go.Scatter(
-                x=returns.index,
-                y=returns.values,
-                name=with_window_return(label, returns),
-                mode='lines',
-                hovertemplate='%{x|%Y/%m/%d}: %{y:.2%}<extra></extra>',
-            )
-        )
-    return fig
+    levels = {
+        'Portfolio': pf_data.hist_data.cum_time_weighted_return.add(1.0),
+        'Benchmark': bm_data.cum_time_weighted_return.add(1.0),
+    }
+    return get_fig_cum_returns(levels, window).update_xaxes(title_text='Date')
 
 
 # PORTFOLIO ALLOCATION PIE CHART
@@ -274,21 +258,16 @@ def get_table_perf(pf_data: PortfolioData) -> html.Table:
 
 
 # INSTRUMENT ADJUSTED CLOSE
-def get_fig_instr_adj_close(title: str | None = None) -> go.Figure:
-    """Empty chart of the instrument search, with an optional message as title."""
+def get_fig_instr_adj_close() -> go.Figure:
+    """Empty chart of the instrument search (its title, the instrument or a message, is above it: windowed_graph)."""
     return go.Figure(
         layout=go.Layout(
             xaxis_title=dict(text='Date'),
             yaxis_title=dict(text='Adjusted Closing Price'),
             template=LAYOUT_TEMPLATE,
-            title=title,
+            margin=dict(t=WINDOW_HEADER_MARGIN),
         )
     )
-
-
-def with_ui_revision(fig: go.Figure, account_name: str) -> go.Figure:
-    """Keep zoom and legend state across redraws of the same account."""
-    return fig.update_layout(uirevision=account_name)
 
 
 # remember the selected account in the browser (shared with the other pages)
@@ -321,8 +300,7 @@ def render_cum_returns(account_name: str, data_version, window: str | None) -> t
     pf_data = get_portfolio_data(account)
     shown, options, value = window_choice(window, pf_data.hist_data.cum_time_weighted_return.dropna().index)
     fig = get_fig_cum_time_weighted_returns(pf_data, get_benchmark_data(account), shown)
-    # the zoom is kept while the account and the window stay the same
-    return fig.update_layout(uirevision=f'{account_name} {shown}'), options, value or no_update
+    return with_ui_revision(fig, account_name, shown), options, value
 
 
 # draw the other portfolio figures (also when the page is loaded and after an update)
@@ -431,6 +409,7 @@ def search_instruments(search_value: str | None, value: str | None, options: lis
 # update instrument chart with the selected instrument
 @callback(
     Output('fig_instr_adj_close', 'figure'),
+    Output(title_id('fig_instr_adj_close'), 'children'),
     Output(window_id('fig_instr_adj_close'), 'options'),
     Output(window_id('fig_instr_adj_close'), 'value'),
     Input('dropdown_instr', 'value'),
@@ -440,15 +419,15 @@ def search_instruments(search_value: str | None, value: str | None, options: lis
 )
 def update_instr_adj_close_fig(ticker: str | None, window: str | None, account_name: str) -> tuple:
     """Chart of the adjusted prices of the instrument picked in the search over the window, in its currency and in the
-    account's, the legend with the return over the window; its history is brought up to date when it is picked (not
-    when the window changes).
+    account's, the legend with the return over the window, and its title (the instrument, or why there is no chart);
+    its history is brought up to date when it is picked (not when the window changes).
     """
     if not ticker:  # cleared selection
-        return get_fig_instr_adj_close(), [], no_update
+        return get_fig_instr_adj_close(), '', [], no_update
     account = get_account(account_name)
     instruments = query_yahoo_instruments([ticker])
     if instruments.empty:
-        return get_fig_instr_adj_close(title=f'No instrument found for "{ticker}"'), [], no_update
+        return get_fig_instr_adj_close(), f'No instrument found for "{ticker}"', [], no_update
     info = instruments.loc[ticker]
     name = next((n for n in (info['name_long'], info['name_short']) if isinstance(n, str) and n), ticker)
     currency = listing_currencies([ticker]).get(ticker, info['currency'])  # corrected if Yahoo reports a wrong one
@@ -461,20 +440,11 @@ def update_instr_adj_close_fig(ticker: str | None, window: str | None, account_n
             logger.warning('Yahoo Finance download failed for %s: %s', ticker, e)
     df = load_adjusted_closes([ticker])
     if df.empty:
-        return get_fig_instr_adj_close(title=f'No price history found for {name} ({ticker})'), [], no_update
+        return get_fig_instr_adj_close(), f'No price history found for {name} ({ticker})', [], no_update
     df_base = prices_to_base_curr(account=account, price_df=df, curr_info=[currency])
     prices = df.iloc[:, 0].dropna()
     shown, options, value = window_choice(window, prices.index)
-    fig = go.Figure(
-        layout=go.Layout(
-            xaxis_title=dict(text='Date'),
-            yaxis_title=dict(text='Adjusted Closing Price'),
-            template=LAYOUT_TEMPLATE,
-            title=name,
-            showlegend=True,
-            uirevision=f'{ticker} {shown}',  # the zoom is kept while the instrument and the window stay the same
-        )
-    )
+    fig = get_fig_instr_adj_close().update_layout(showlegend=True)
     series = [(prices, currency)]
     if not df_base.empty and currency != account.currency:  # in the account's currency too, if it differs
         series.append((df_base.iloc[:, 0].dropna(), account.currency))
@@ -486,9 +456,9 @@ def update_instr_adj_close_fig(ticker: str | None, window: str | None, account_n
             go.Scatter(
                 x=values.index,
                 y=values.values,
-                name=with_window_return(f'{df.columns[0]} [{curr}]', values / values.iloc[0] - 1.0),
+                name=with_window_return(f'{df.columns[0]} [{curr}]', returns_from_start(values)),
                 mode='lines',
                 hovertemplate='%{x|%Y/%m/%d}: %{y}<extra></extra>',
             )
         )
-    return fig, options, value or no_update
+    return with_ui_revision(fig, ticker, shown), name, options, value

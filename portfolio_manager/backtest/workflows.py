@@ -6,6 +6,7 @@ import re
 import time
 from dataclasses import asdict
 
+import numpy as np
 import pandas as pd
 
 from portfolio_manager.analytics.performance import compute_portfolio_performance
@@ -271,12 +272,9 @@ def _dividends_to_base_currency(
     """Dividends in the base currency: at the rate of the conversions that took them (dividend_fx), at the market rate
     of their value date without one (or not converted yet).
     """
-    market = [
-        fx_rates_df.loc[date, f'{curr}/{base_currency}']
-        for date, curr in zip(dividends_df['Date'], dividends_df['currency'], strict=True)
-    ]
+    market = _market_rates(dividends_df, fx_rates_df, base_currency)
     if conversions is not None and not conversions.empty:
-        rates = realized_rates(dividends_df, conversions, pd.Series(market)).to_numpy()
+        rates = realized_rates(dividends_df, conversions, market).to_numpy()
     else:
         rates = market
     dividends_df.loc[:, 'fx_rate'] = rates
@@ -293,11 +291,21 @@ def _costs_to_base_currency(
     dates = pd.DatetimeIndex([reset_time(ts) for ts in costs_df['value_date']])
     positions = index.searchsorted(dates).clip(0, len(index) - 1)
     costs_df.loc[:, 'Date'] = index[positions]
-    costs_df.loc[:, 'amount_base_currency'] = [
-        change * fx_rates_df.loc[date, f'{curr}/{base_currency}']
-        for change, date, curr in zip(costs_df['change'], costs_df['Date'], costs_df['currency'], strict=True)
-    ]
+    costs_df.loc[:, 'amount_base_currency'] = costs_df['change'].to_numpy() * _market_rates(
+        costs_df, fx_rates_df, base_currency
+    )
     return costs_df
+
+
+def _market_rates(lines: pd.DataFrame, fx_rates_df: pd.DataFrame, base_currency: str) -> np.ndarray:
+    """The market rate of each line (Date, currency) into the base currency on its date."""
+    return np.array(
+        [
+            fx_rates_df.loc[date, f'{currency}/{base_currency}']
+            for date, currency in zip(lines['Date'], lines['currency'], strict=True)
+        ],
+        dtype=float,
+    )
 
 
 def warn_unknown_movements(account: Account, movements_df: pd.DataFrame):

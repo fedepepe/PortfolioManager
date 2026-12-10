@@ -119,9 +119,9 @@ def backtest_portfolio(
         if div_hist_df is not None:
             records.dividends[t, :] += _add_dividends(portfolio, date, div_hist_df, prices_df.columns.to_list())
         if dep_hist_df is not None:
-            records.deposits[t] = _add_deposits(portfolio, date, dep_hist_df)
+            records.deposits[t] = _book_cash(portfolio, date, dep_hist_df, 'change')
         if cost_hist_df is not None:
-            records.account_costs[t] = _add_account_costs(portfolio, date, cost_hist_df)
+            records.account_costs[t] = _book_cash(portfolio, date, cost_hist_df, 'amount_base_currency')
         records.units[t, :] = portfolio.current_units
         records.cash_balance[t] = portfolio.get_current_cash_balance()
         records.effective_weights[t, :] = portfolio.get_effective_weights(current_prices=current_prices)
@@ -211,26 +211,14 @@ def _add_dividends(
     return dividends
 
 
-def _add_deposits(portfolio: PortfolioGeneric, date: pd.Timestamp, dep_hist_df: pd.DataFrame) -> float:
-    """Credits the deposits (negative: withdrawals) of the date; returns their total."""
-    dep_day = dep_hist_df.loc[dep_hist_df['Date'] == date, 'change']
-    if dep_day.empty:
-        return 0.0
-    deposit = dep_day.sum()
-    portfolio.add_cash(deposit)
-    return deposit
-
-
-def _add_account_costs(portfolio: PortfolioGeneric, date: pd.Timestamp, cost_hist_df: pd.DataFrame) -> float:
-    """Books the account costs of the date (negative: costs, positive: refunds, interest received); returns their
-    total.
+def _book_cash(portfolio: PortfolioGeneric, date: pd.Timestamp, cash_flows: pd.DataFrame, column: str) -> float:
+    """Adds the cash flows of the date (a column of amounts, by Date; negative: out of the account) to the cash;
+    returns their total.
     """
-    cost_day = cost_hist_df.loc[cost_hist_df['Date'] == date, 'amount_base_currency']
-    if cost_day.empty:
-        return 0.0
-    amount = cost_day.sum()
-    portfolio.add_cash(amount)
-    return amount
+    amount = cash_flows.loc[cash_flows['Date'] == date, column].sum()
+    if amount:
+        portfolio.add_cash(amount)
+    return float(amount)
 
 
 def _to_backtest_data(

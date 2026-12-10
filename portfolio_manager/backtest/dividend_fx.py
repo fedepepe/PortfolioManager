@@ -13,6 +13,8 @@ amount, equal to the amount of a trade in the days around it, and left out: the 
 already.
 """
 
+from dataclasses import dataclass
+
 import numpy as np
 import pandas as pd
 
@@ -32,13 +34,18 @@ def is_trade_conversion(when: pd.Timestamp, amount: float, trades: pd.DataFrame)
 def conversion_legs(lines: pd.DataFrame, base: str) -> list[tuple[str, float, float]]:
     """The conversions among the statement lines of one time: (foreign currency, foreign change, base change) each.
     The two lines of a conversion are consecutive (by id); several conversions may share their time (e.g. EUR and USD
-    converted together): the lines are taken two by two, or all together when they do not pair up (one currency).
+    converted together): the lines are taken two by two, each pair a base line and a foreign line, or all together
+    when they do not pair up that way (a single foreign currency).
     """
     ordered = lines.sort_values('id', kind='stable') if 'id' in lines else lines
-    currencies, changes = ordered['currency'].to_list(), ordered['change'].to_list()
-    pairs = [(currencies[i : i + 2], changes[i : i + 2]) for i in range(0, len(ordered) - 1, 2)]
-    if len(ordered) % 2 == 0 and all(c.count(base) == 1 for c, _ in pairs):
-        return [(c[1 - c.index(base)], v[1 - c.index(base)], v[c.index(base)]) for c, v in pairs]
+    pairs = [ordered.iloc[i : i + 2] for i in range(0, len(ordered), 2)]
+    if all(len(pair) == 2 and (pair['currency'] == base).sum() == 1 for pair in pairs):
+        legs = []
+        for pair in pairs:
+            base_line = pair[pair['currency'] == base].iloc[0]
+            foreign_line = pair[pair['currency'] != base].iloc[0]
+            legs.append((foreign_line['currency'], foreign_line['change'], base_line['change']))
+        return legs
     foreign = ordered[ordered['currency'] != base]
     if foreign['currency'].nunique() != 1:
         return []
@@ -61,7 +68,42 @@ def dividend_conversions(fx_lines: pd.DataFrame, trades: pd.DataFrame, base: str
     return pd.DataFrame(rows, columns=['when', 'currency', 'sold', 'received'])
 
 
-def realized_rates(dividends: pd.DataFrame, conversions: pd.DataFrame, market_rates: pd.Series) -> pd.Series:
+@dataclass
+class _PendingDividend:
+    """A dividend waiting for conversion: its statement lines (a dividend and its tax, netted), when it was booked,
+    its foreign amount, the part not converted yet and the base amount the converted part brought.
+    """
+
+    positions: list[int]
+    booked_at: pd.Timestamp
+    amount: float
+    remaining: float
+    converted: float = 0.0
+
+    def convert(self, available: float, rate: float) -> float:
+        """Converts as much of the remaining part as available allows, at the rate; returns the amount taken."""
+        taken = min(self.remaining, available)
+        self.remaining -= taken
+        self.converted += taken * rate
+        return taken
+
+
+def _pending_dividends(lines: pd.DataFrame, times: pd.Series) -> list[_PendingDividend]:
+    """The dividends of one currency in the order they were booked: the lines of a product and value date netted (a
+    dividend and its tax), those with a positive net amount.
+    """
+    keys = [lines[k].fillna(-1) for k in ['product_id', 'value_date']]
+    pending = []
+    for _, group in lines.groupby(keys, sort=False):
+        net = group['change'].sum()
+        if net > 0:
+            pending.append(_PendingDividend(list(group.index), times[group.index].min(), net, net))
+    return sorted(pending, key=lambda dividend: dividend.booked_at)
+
+
+def realized_rates(
+    dividends: pd.DataFrame, conversions: pd.DataFrame, market_rates: np.ndarray | pd.Series
+) -> pd.Series:
     """Rate of each dividend line into the base currency (by position): the rates of the conversions that took it (see
     the module), the market rate for the part not converted yet. dividends: statement lines (by time: change,
     currency, product_id, value_date); market_rates: the market rate of each line (same positions).
@@ -70,28 +112,17 @@ def realized_rates(dividends: pd.DataFrame, conversions: pd.DataFrame, market_ra
     market = pd.Series(np.asarray(market_rates, dtype=float), index=lines.index)
     times = pd.Series(pd.DatetimeIndex(dividends.index), index=lines.index)
     rates = market.copy()
-    keys = ['currency', 'product_id', 'value_date']
     for currency, in_currency in lines.groupby('currency'):
-        groups = in_currency.groupby([in_currency[k].fillna(-1) for k in keys], sort=False)
-        queue = []  # [booked at, positions, foreign amount, remaining, converted base]
-        for _, group in groups:
-            net = group['change'].sum()
-            if net > 0:
-                queue.append([times[group.index].min(), list(group.index), net, net, 0.0])
-        queue.sort(key=lambda item: item[0])
+        pending = _pending_dividends(in_currency, times)
         for conversion in conversions[conversions['currency'] == currency].itertuples():
-            to_convert, rate = conversion.sold, conversion.received / conversion.sold
-            for item in queue:
-                if to_convert <= AMOUNT_TOLERANCE / 10:
+            available, rate = conversion.sold, conversion.received / conversion.sold
+            for dividend in pending:  # first in, first out: the oldest dividends booked before the conversion
+                if available <= AMOUNT_TOLERANCE / 10:
                     break
-                if item[0] > conversion.when or item[3] <= 0:
-                    continue
-                taken = min(item[3], to_convert)
-                item[3] -= taken
-                item[4] += taken * rate
-                to_convert -= taken
-        for _, positions, net, remaining, converted in queue:
-            if remaining < net:  # converted at least in part
-                market_rate = market[positions].mean()
-                rates[positions] = (converted + remaining * market_rate) / net
+                if dividend.booked_at <= conversion.when and dividend.remaining > 0:
+                    available -= dividend.convert(available, rate)
+        for dividend in pending:
+            if dividend.remaining < dividend.amount:  # converted at least in part
+                market_rate = market[dividend.positions].mean()
+                rates[dividend.positions] = (dividend.converted + dividend.remaining * market_rate) / dividend.amount
     return rates

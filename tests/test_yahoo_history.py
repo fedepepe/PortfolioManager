@@ -724,7 +724,7 @@ def test_refused_degiro_chart_is_counted_apart(yahoo, tmp_path, monkeypatch):
 
 
 def test_degiro_chart_without_the_series_in_error():
-    from portfolio_manager.degiro.charts import fetch_chart
+    from portfolio_manager.brokers.degiro.charts import fetch_chart
 
     price = {'expires': '2026-01-08T00:00:00', 'id': 'price:issueid:1', 'type': 'time', 'times': '2026-01-05/P1D'}
     price['data'] = [[0, 10.0], [1, 10.5]]

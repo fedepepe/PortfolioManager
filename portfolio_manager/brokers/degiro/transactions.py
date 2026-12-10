@@ -10,9 +10,9 @@ from degiro_connector.trading.api import API
 from degiro_connector.trading.models.account import OverviewRequest
 from degiro_connector.trading.models.transaction import HistoryRequest
 
+from portfolio_manager.brokers.degiro.connection import get_degiro_connection
 from portfolio_manager.config.accounts import Account
 from portfolio_manager.config.settings import DATA_DIR
-from portfolio_manager.degiro.connection import get_degiro_connection
 from portfolio_manager.storage import files as fu
 from portfolio_manager.storage.models import DegiroCashMovement, DegiroTransaction
 from portfolio_manager.storage.queries import DegiroRecord, query_degiro_records, upsert_degiro_records

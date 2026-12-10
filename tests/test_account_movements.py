@@ -7,7 +7,7 @@ from portfolio_manager.backtest.workflows import (
     split_multipliers,
     warn_stale_prices,
 )
-from portfolio_manager.degiro.transactions import TxHistFields as F
+from portfolio_manager.brokers.degiro.transactions import TxHistFields as F
 
 
 def movements(rows) -> pd.DataFrame:

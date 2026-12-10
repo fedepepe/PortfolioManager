@@ -39,7 +39,7 @@ def add_account_task(args: argparse.Namespace):
 
 def connect_account(args: argparse.Namespace):
     """Log in to the broker: save the base currency of the account and the currency pairs (no other download)."""
-    from portfolio_manager.degiro.connection import connect_account as connect
+    from portfolio_manager.brokers.degiro.connection import connect_account as connect
 
     for account in selected_accounts(args):
         account = connect(account)
@@ -109,7 +109,7 @@ def etf_performance(args: argparse.Namespace):
 
 def fetch_product_catalog(args: argparse.Namespace):
     """Download the full Degiro product catalog into the database (long)."""
-    from portfolio_manager.degiro.products import fetch_full_product_catalog
+    from portfolio_manager.brokers.degiro.products import fetch_full_product_catalog
 
     fetch_full_product_catalog()
 
@@ -243,7 +243,7 @@ def classify_etfs(args: argparse.Namespace):
     their names; saves the classes and results/etf_classes.xlsx for review (needs the Degiro login).
     """
     from portfolio_manager.analytics.classification import classify_etfs as classify
-    from portfolio_manager.degiro.connection import get_degiro_connection
+    from portfolio_manager.brokers.degiro.connection import get_degiro_connection
 
     classify(get_degiro_connection())
 
@@ -314,15 +314,15 @@ def import_degiro_excel(args: argparse.Namespace):
 
     import pandas as pd
 
-    from portfolio_manager.config.settings import DATA_DIR, FX_RATES_CHART_FILE_NAME, PRODUCTS_CHART_FILE_NAME
-    from portfolio_manager.degiro.charts import charts_file_name, load_portfolio_charts
-    from portfolio_manager.degiro.products import load_portfolio_products, products_file_name
-    from portfolio_manager.degiro.transactions import (
+    from portfolio_manager.brokers.degiro.charts import charts_file_name, load_portfolio_charts
+    from portfolio_manager.brokers.degiro.products import load_portfolio_products, products_file_name
+    from portfolio_manager.brokers.degiro.transactions import (
         load_account_movements,
         load_tx_history,
         movements_file_name,
         tx_history_file_name,
     )
+    from portfolio_manager.config.settings import DATA_DIR, FX_RATES_CHART_FILE_NAME, PRODUCTS_CHART_FILE_NAME
     from portfolio_manager.storage.files import load_df_from_excel
     from portfolio_manager.storage.models import DegiroCashMovement, DegiroTransaction
     from portfolio_manager.storage.queries import insert_degiro_hist, upsert_degiro_records, upsert_products

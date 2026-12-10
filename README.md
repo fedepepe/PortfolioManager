@@ -205,7 +205,8 @@ main.py                    web server (FastAPI) serving the dashboard
 tasks.py                   command-line maintenance tasks
 portfolio_manager/
 ├── config/                accounts, account settings, paths and constants
-├── degiro/                Degiro API: connection, products, transactions, price charts
+├── brokers/               broker accounts translated into a common ledger; degiro/: Degiro API (connection,
+│                          products, transactions, price charts, dividend conversions)
 ├── market_data/           Yahoo Finance
 ├── storage/               database (models, queries, schema upgrades), Parquet tables and Excel files
 ├── backtest/              portfolio model, backtest engine, account/benchmark/allocation workflows

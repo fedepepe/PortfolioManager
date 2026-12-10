@@ -3,11 +3,11 @@
 import pandas as pd
 from degiro_connector.trading.api import API
 
+from portfolio_manager.brokers.degiro.connection import get_degiro_connection
+from portfolio_manager.brokers.degiro.definitions import ProductTypes
+from portfolio_manager.brokers.degiro.models import get_products_info
 from portfolio_manager.config.accounts import Account
 from portfolio_manager.config.settings import DATA_DIR
-from portfolio_manager.degiro.connection import get_degiro_connection
-from portfolio_manager.degiro.definitions import ProductTypes
-from portfolio_manager.degiro.models import get_products_info
 from portfolio_manager.storage.files import save_df_to_excel
 from portfolio_manager.storage.models import Product
 from portfolio_manager.storage.queries import (

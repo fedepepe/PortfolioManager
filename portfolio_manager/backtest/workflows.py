@@ -11,31 +11,31 @@ import pandas as pd
 
 from portfolio_manager.analytics.performance import compute_portfolio_performance
 from portfolio_manager.backtest.adjusted_prices import get_benchmark_adj_prices, get_portfolio_adj_prices
-from portfolio_manager.backtest.dividend_fx import dividend_conversions, realized_rates
 from portfolio_manager.backtest.engine import backtest_portfolio
 from portfolio_manager.backtest.portfolio import PortfolioBacktestData
-from portfolio_manager.config.account_settings import DEFAULT_BENCHMARKS, Benchmark
-from portfolio_manager.config.accounts import Account
-from portfolio_manager.config.settings import DATA_DIR
-from portfolio_manager.degiro.charts import (
+from portfolio_manager.brokers.degiro.charts import (
     fetch_fx_charts,
     fetch_portfolio_charts,
     load_fx_rates,
     load_portfolio_charts,
 )
-from portfolio_manager.degiro.connection import connect_account, get_degiro_connection
-from portfolio_manager.degiro.products import (
+from portfolio_manager.brokers.degiro.connection import connect_account, get_degiro_connection
+from portfolio_manager.brokers.degiro.dividend_fx import dividend_conversions, realized_rates
+from portfolio_manager.brokers.degiro.products import (
     adjust_prod_column_labels,
     fetch_portfolio_products_info,
     load_portfolio_products,
 )
-from portfolio_manager.degiro.transactions import (
+from portfolio_manager.brokers.degiro.transactions import (
     TxHistFields,
     fetch_account_movements,
     fetch_tx_history,
     load_account_movements,
     load_tx_history,
 )
+from portfolio_manager.config.account_settings import DEFAULT_BENCHMARKS, Benchmark
+from portfolio_manager.config.accounts import Account
+from portfolio_manager.config.settings import DATA_DIR
 from portfolio_manager.storage import files as fu
 from portfolio_manager.storage.queries import query_benchmark
 from portfolio_manager.storage.tables import (

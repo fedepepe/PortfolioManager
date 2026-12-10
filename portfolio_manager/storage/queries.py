@@ -11,13 +11,13 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from portfolio_manager.brokers.degiro.definitions import Exchanges, ProductTypes
+from portfolio_manager.brokers.degiro.models import DegiroProductItem
 from portfolio_manager.config.account_settings import Benchmark
 from portfolio_manager.config.account_settings import BenchmarkComponent as Component
 from portfolio_manager.config.allocations import Allocation, AllocationInstrument, Bucket
 from portfolio_manager.config.markets import MarketInstrument
 from portfolio_manager.config.taa import RateSeries, TaaInstrument
-from portfolio_manager.degiro.definitions import Exchanges, ProductTypes
-from portfolio_manager.degiro.models import DegiroProductItem
 from portfolio_manager.optimization.settings import OptimizationSettings
 from portfolio_manager.storage.db import SessionLocal, engine
 from portfolio_manager.storage.models import (

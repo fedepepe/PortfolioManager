@@ -57,8 +57,8 @@ def test_nan_target_weights_keep_units_in_minimal_rebalance(prices):
 
 
 def test_account_replays_trades_dividends_and_deposits(prices):
+    from portfolio_manager.brokers.degiro.transactions import TxHistFields as F
     from portfolio_manager.config.accounts import Account, Brokers
-    from portfolio_manager.degiro.transactions import TxHistFields as F
 
     prices = prices.iloc[:30, :2]
     days = prices.index

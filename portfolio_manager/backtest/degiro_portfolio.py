@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 
 from portfolio_manager.backtest.portfolio import PortfolioGeneric
-from portfolio_manager.degiro.transactions import TxHistFields
+from portfolio_manager.brokers.degiro.transactions import TxHistFields
 
 
 class PortfolioDegiro(PortfolioGeneric):

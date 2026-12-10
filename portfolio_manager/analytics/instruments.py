@@ -13,12 +13,18 @@ from degiro_connector.quotecast.tools.chart_fetcher import ChartFetcher
 from degiro_connector.trading.api import API
 
 from portfolio_manager.analytics.metrics import Metrics, PerfDataTabs, compute_portfolio_metrics
+from portfolio_manager.brokers.degiro.charts import (
+    ChartType,
+    DegiroChartError,
+    exchange_rate,
+    fetch_chart,
+    load_fx_rates,
+)
+from portfolio_manager.brokers.degiro.connection import get_degiro_connection
+from portfolio_manager.brokers.degiro.definitions import Exchanges, ProductTypes, exchange_name, yahoo_suffix
+from portfolio_manager.brokers.degiro.products import load_portfolio_products
 from portfolio_manager.config.accounts import Account, list_accounts
 from portfolio_manager.config.settings import RESULTS_DIR
-from portfolio_manager.degiro.charts import ChartType, DegiroChartError, exchange_rate, fetch_chart, load_fx_rates
-from portfolio_manager.degiro.connection import get_degiro_connection
-from portfolio_manager.degiro.definitions import Exchanges, ProductTypes, exchange_name, yahoo_suffix
-from portfolio_manager.degiro.products import load_portfolio_products
 from portfolio_manager.market_data.history import (
     Listing,
     ListingSearches,

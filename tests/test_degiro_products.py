@@ -3,8 +3,8 @@ import pytest
 from degiro_connector.trading.models.product import ProductInfo
 
 import portfolio_manager.storage.queries as sql
-from portfolio_manager.degiro.models import DegiroProductInfo
-from portfolio_manager.degiro.products import fetch_product_info
+from portfolio_manager.brokers.degiro.models import DegiroProductInfo
+from portfolio_manager.brokers.degiro.products import fetch_product_info
 
 # products information as Degiro returns it: a bond whose contract size is a fraction of its nominal, and an ETF
 RAW_PRODUCTS = {

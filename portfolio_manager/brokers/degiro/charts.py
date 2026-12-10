@@ -8,10 +8,10 @@ from degiro_connector.quotecast.models.chart import Chart, ChartRequest, Interva
 from degiro_connector.quotecast.tools.chart_fetcher import ChartFetcher, SeriesFormatter
 from degiro_connector.trading.api import API
 
+from portfolio_manager.brokers.degiro.connection import get_degiro_connection
+from portfolio_manager.brokers.degiro.products import fetch_product_info
 from portfolio_manager.config.accounts import Account
 from portfolio_manager.config.settings import DATA_DIR, FX_RATES_CHART_FILE_NAME, PRODUCTS_CHART_FILE_NAME
-from portfolio_manager.degiro.connection import get_degiro_connection
-from portfolio_manager.degiro.products import fetch_product_info
 from portfolio_manager.storage.files import save_df_to_excel
 from portfolio_manager.storage.queries import (
     insert_degiro_hist,

@@ -4,9 +4,9 @@ import pytest
 
 import portfolio_manager.analytics.performance as performance
 import portfolio_manager.backtest.workflows as workflows
+import portfolio_manager.brokers.degiro.connection as connection
 import portfolio_manager.dashboard.accounts_page as accounts_page
 import portfolio_manager.dashboard.portfolio_page as portfolio_page
-import portfolio_manager.degiro.connection as connection
 import portfolio_manager.storage.tables as tables
 from portfolio_manager.config.accounts import Account, Brokers, add_account, get_account, list_accounts
 from portfolio_manager.dashboard.app import app

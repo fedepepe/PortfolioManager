@@ -9,8 +9,8 @@ import pandas as pd
 from portfolio_manager.analytics.metrics import cum_time_weighted_return
 from portfolio_manager.backtest.degiro_portfolio import PortfolioDegiro
 from portfolio_manager.backtest.portfolio import Currencies, Portfolio, PortfolioBacktestData, PortfolioGeneric
+from portfolio_manager.brokers.degiro.transactions import TxHistFields
 from portfolio_manager.config.accounts import Account, Brokers
-from portfolio_manager.degiro.transactions import TxHistFields
 
 logger = logging.getLogger(__name__)
 

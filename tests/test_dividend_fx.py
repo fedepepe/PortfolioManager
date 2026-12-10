@@ -1,8 +1,8 @@
 import pandas as pd
 import pytest
 
-from portfolio_manager.backtest.dividend_fx import dividend_conversions, realized_rates
 from portfolio_manager.backtest.workflows import _dividends_to_base_currency
+from portfolio_manager.brokers.degiro.dividend_fx import dividend_conversions, realized_rates
 
 T = pd.Timestamp
 

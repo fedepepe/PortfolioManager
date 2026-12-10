@@ -16,9 +16,9 @@ from portfolio_manager.analytics.instruments import (
     search_product_listing,
     stored_adjusted_prices,
 )
+from portfolio_manager.brokers.degiro.products import load_portfolio_products
 from portfolio_manager.config.account_settings import Benchmark
 from portfolio_manager.config.accounts import Account
-from portfolio_manager.degiro.products import load_portfolio_products
 from portfolio_manager.market_data.history import ListingSearches, refresh_history, search_listing, store_listing
 from portfolio_manager.market_data.yahoo import is_yahoo_reachable
 from portfolio_manager.storage.queries import (

@@ -2,7 +2,7 @@ import pandas as pd
 import pytest
 
 from portfolio_manager.backtest.degiro_portfolio import PortfolioDegiro
-from portfolio_manager.degiro.transactions import TxHistFields as F
+from portfolio_manager.brokers.degiro.transactions import TxHistFields as F
 
 
 def trade(product_id, quantity, price, total):

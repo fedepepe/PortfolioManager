@@ -4,14 +4,14 @@ import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
-import portfolio_manager.degiro.charts as charts
-import portfolio_manager.degiro.connection as connection
+import portfolio_manager.brokers.degiro.charts as charts
+import portfolio_manager.brokers.degiro.connection as connection
 import portfolio_manager.storage.migrations as migrations
 import portfolio_manager.storage.models as tables
 import portfolio_manager.storage.queries as sql
+from portfolio_manager.brokers.degiro.charts import exchange_rate, load_fx_rates
 from portfolio_manager.config.account_settings import DEFAULT_BENCHMARKS
 from portfolio_manager.config.accounts import Account, Brokers, add_account, get_account
-from portfolio_manager.degiro.charts import exchange_rate, load_fx_rates
 from portfolio_manager.storage.models import Product
 
 # account information as Degiro returns it (fields used by the code, plus pairs without a product)

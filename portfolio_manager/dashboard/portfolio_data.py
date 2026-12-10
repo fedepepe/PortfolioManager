@@ -7,9 +7,9 @@ import pandas as pd
 
 from portfolio_manager.analytics.performance import load_performance_data_benchmark, load_performance_data_portfolio
 from portfolio_manager.backtest.workflows import load_backtest_data
+from portfolio_manager.brokers.degiro.products import adjust_prod_column_labels, load_portfolio_products
 from portfolio_manager.config.accounts import Account
 from portfolio_manager.config.settings import DEFAULT_CORR_DATA_FREQ
-from portfolio_manager.degiro.products import adjust_prod_column_labels, load_portfolio_products
 from portfolio_manager.optimization.objectives import vol_risk_contr
 from portfolio_manager.storage.models import Product
 from portfolio_manager.storage.queries import query_etf_classes

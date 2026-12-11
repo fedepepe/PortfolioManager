@@ -115,16 +115,20 @@ def backtest_portfolio_account(account: Account) -> PortfolioBacktestData:
 
 def backtest_ledger(account: Account, ledger: AccountLedger) -> PortfolioBacktestData:
     """Backtest of the ledger of an account, in its base currency: every day of the prices from the day before the
-    first trade. The deposits until the first trade are the initial cash; the cash events in a foreign currency without
-    an amount in the base currency are converted at the market rate of their day.
+    first trade. The deposits until the first trade are the initial cash. Amounts without a base amount get it at the
+    market rate of their day; amounts in a currency the account keeps no cash in are credited in the base currency, at
+    their base amount (see brokers.ledger).
     """
     base = account.currency
-    trades = ledger.trades
+    trades = ledger.trades.copy()
     product_ids = ledger.instruments.index.to_list()
     dividends = ledger.cash_of(CashKind.DIVIDEND)
     deposits = ledger.cash_of(CashKind.DEPOSIT)
     costs = ledger.cash_of(CashKind.ACCOUNT_COST)
-    initial_cash_balance = deposits.loc[deposits.index <= trades.index[0], 'amount'].sum()
+    conversions = ledger.cash_of(CashKind.CONVERSION)
+    initial = deposits.loc[deposits.index <= trades.index[0], :]
+    initial_cash = {c: initial.loc[initial['currency'] == c, 'amount'].sum() for c in initial['currency'].unique()}
+    initial_cash_balance = initial_cash.pop(base, 0.0) if initial_cash else initial['amount'].sum()
 
     ts_start = trades['day'].iloc[0] - pd.tseries.offsets.BDay(1)
     prices_df = ledger.prices.loc[ledger.prices.index >= ts_start, product_ids].ffill()
@@ -133,11 +137,16 @@ def backtest_ledger(account: Account, ledger: AccountLedger) -> PortfolioBacktes
     # the backtest day of each cash event: its value date; account costs on the first day on or after it
     dividends['day'] = [reset_time(ts) for ts in dividends['value_date']]
     deposits['day'] = [reset_time(ts) for ts in deposits['value_date']]
+    conversions['day'] = [reset_time(ts) for ts in conversions['value_date']]
     costs['day'] = first_day_on_or_after(costs['value_date'], prices_df.index)
-    assert all(d in prices_df.index for d in dividends['day'])
-    assert all(d in prices_df.index for d in deposits['day'])
-    for events in (dividends, deposits, costs):
+    for events in (dividends, deposits, conversions):
+        assert all(d in prices_df.index for d in events['day'])
+    for events in (dividends, deposits, costs, conversions):
         fill_amount_base(events, fx_rates_df, base)
+    fill_amount_base(trades, fx_rates_df, base, columns=(('amount', 'amount_base'), ('fees', 'fees_base')))
+    if ledger.cash_currencies is not None:
+        for flows in (trades, dividends, deposits, costs, conversions):
+            credit_in_base_currency(flows, ledger.cash_currencies, base)
 
     product_curr = ledger.instruments['currency'].to_list()
     prices_df = _prices_to_base_currency(prices_df, product_ids, product_curr, fx_rates_df, base)
@@ -147,10 +156,12 @@ def backtest_ledger(account: Account, ledger: AccountLedger) -> PortfolioBacktes
         trades_df=trades,
         curr_base=base,
         initial_cash_balance=initial_cash_balance,
+        initial_foreign_cash=initial_cash or None,
         dividends_df=dividends,
         fx_rates_df=fx_rates_df,
         deposits_df=deposits,
         costs_df=costs,
+        conversions_df=conversions if not conversions.empty else None,
         close_adj_df=ledger.adjusted_prices,
         id_symbol_map=dict(zip(product_ids, ledger.instruments['symbol'].to_list(), strict=True)),
     )
@@ -164,15 +175,31 @@ def first_day_on_or_after(dates: pd.Series, index: pd.DatetimeIndex) -> pd.Datet
     return index[index.searchsorted(days).clip(0, len(index) - 1)]
 
 
-def fill_amount_base(events: pd.DataFrame, fx_rates: pd.DataFrame, base: str):
-    """The cash events (day, currency, amount, amount_base) without an amount in the base currency get it at the market
-    rate of their day (in place).
+def fill_amount_base(
+    flows: pd.DataFrame, fx_rates: pd.DataFrame, base: str, columns: tuple = (('amount', 'amount_base'),)
+):
+    """The cash flows (day, currency and each pair of columns: amount, base amount) without a base amount get it at
+    the market rate of their day (in place).
     """
-    missing = events['amount_base'].isna().to_numpy()
-    if missing.any():
-        lines = events.loc[missing, :]
-        rates = market_rates(lines['day'], lines['currency'], fx_rates, base)
-        events.loc[missing, 'amount_base'] = lines['amount'].to_numpy() * rates
+    for amount_column, base_column in columns:
+        missing = flows[base_column].isna().to_numpy()
+        if missing.any():
+            lines = flows.loc[missing, :]
+            rates = market_rates(lines['day'], lines['currency'], fx_rates, base)
+            flows.loc[missing, base_column] = lines[amount_column].to_numpy() * rates
+
+
+def credit_in_base_currency(flows: pd.DataFrame, cash_currencies: list[str], base: str):
+    """The cash flows in a currency the account keeps no cash in become flows of the base currency, of their base
+    amounts (in place).
+    """
+    other = ~flows['currency'].isin([*cash_currencies, base])
+    if not other.any():
+        return
+    for amount_column, base_column in (('amount', 'amount_base'), ('fees', 'fees_base')):
+        if amount_column in flows:
+            flows.loc[other, amount_column] = flows.loc[other, base_column]
+    flows.loc[other, 'currency'] = base
 
 
 def _prices_to_base_currency(

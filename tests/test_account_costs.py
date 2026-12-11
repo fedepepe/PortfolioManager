@@ -16,8 +16,10 @@ def flat_prices() -> pd.DataFrame:
 
 
 def test_account_costs_lower_the_cash_and_the_return_unlike_deposits():
-    costs = pd.DataFrame({'day': [DAYS[3], DAYS[6]], 'amount_base': [-25.0, 5.0]})  # a fee, a refund
-    deposits = pd.DataFrame({'day': [DAYS[3]], 'amount_base': [1000.0]})
+    costs = pd.DataFrame(  # a fee, a refund
+        {'day': [DAYS[3], DAYS[6]], 'currency': 'USD', 'amount': [-25.0, 5.0], 'amount_base': [-25.0, 5.0]}
+    )
+    deposits = pd.DataFrame({'day': [DAYS[3]], 'currency': 'USD', 'amount': [1000.0], 'amount_base': [1000.0]})
     data = backtest_portfolio(
         name='costs',
         prices_df=flat_prices(),

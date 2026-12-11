@@ -26,13 +26,17 @@ def cash_event(booked, kind, value_date, currency, amount, instrument=np.nan, am
     }
 
 
-def ledger() -> AccountLedger:
-    # a CHF account: a CHF stock (100) and a USD stock (50, at 0.90 CHF), bought on the third day
+def ledger(cash_currencies: list[str] | None = ('CHF',)) -> AccountLedger:
+    # a CHF account: a CHF stock (100) and a USD stock (50, at 0.90 CHF), bought on the third day; by default its cash
+    # in CHF only (foreign amounts credited in CHF, as at Degiro)
     trades = pd.DataFrame(
         {
             'day': [DAYS[2], DAYS[2]],
             'instrument': [1, 2],
             'units': [10.0, 4.0],
+            'currency': 'CHF',
+            'amount': [-1000.0, -180.0],
+            'fees': [-1.0, -1.0],
             'amount_base': [-1000.0, -180.0],
             'fees_base': [-1.0, -1.0],
         },
@@ -53,6 +57,7 @@ def ledger() -> AccountLedger:
         instruments=pd.DataFrame({'symbol': ['CH1', 'US2'], 'currency': ['CHF', 'USD']}, index=[1, 2]),
         prices=pd.DataFrame({1: 100.0, 2: 50.0}, index=DAYS),
         fx_rates=pd.DataFrame({'USD/CHF': 0.90, 'CHF/CHF': 1.0}, index=DAYS),
+        cash_currencies=None if cash_currencies is None else list(cash_currencies),
     )
 
 

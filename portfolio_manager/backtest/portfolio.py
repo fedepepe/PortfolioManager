@@ -69,6 +69,14 @@ class PortfolioGeneric:
         """Cash held."""
         return self.__current_cash_balance
 
+    def book(self, currency: str, amount: float, counted_base: float):
+        """Book a cash flow (negative: out) in a currency; counted_base: its value in the base currency as counted in
+        the results elsewhere (PnL of an instrument, account costs, deposits). One currency only: the base.
+        """
+        if currency != self.currency_base:
+            raise ValueError(f'{self.name} keeps cash in {self.currency_base} only, not in {currency}')
+        self.add_cash(amount)
+
     @abstractmethod
     def rebalance(self):
         """Change the positions (implemented by each portfolio type)."""
@@ -182,6 +190,8 @@ class PortfolioBacktestData:
     fx_rates: pd.DataFrame | None = None
     deposits: pd.Series | None = None
     account_costs: pd.Series | None = None  # daily interest, fees and other costs of no instrument (account backtests)
+    # account backtests holding foreign cash: the balance of each currency (date x currency, in that currency)
+    cash_balances: pd.DataFrame | None = None
     cum_time_weighted_return: pd.Series | None = None  # from 0 on the first day (see cum_time_weighted_return)
     close_adj: pd.DataFrame | None = None
     freq: str | None = DEFAULT_FREQ_HIST_DATA

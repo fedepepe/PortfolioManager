@@ -62,10 +62,23 @@ def test_account_replays_trades_dividends_and_deposits(prices):
     prices = prices.iloc[:30, :2]
     days = prices.index
     trades = pd.DataFrame(
-        {'day': [days[2]], 'instrument': ['A0'], 'units': [10.0], 'amount_base': [-1000.0], 'fees_base': [-2.0]}
+        {
+            'day': [days[2]],
+            'instrument': ['A0'],
+            'units': [10.0],
+            'currency': 'EUR',
+            'amount': [-1000.0],
+            'fees': [-2.0],
+            'amount_base': [-1000.0],
+            'fees_base': [-2.0],
+        }
     )
-    dividends = pd.DataFrame({'day': [days[10]], 'instrument': ['A0'], 'amount_base': [5.0]})
-    deposits = pd.DataFrame({'day': [days[0], days[20]], 'amount_base': [2000.0, 500.0]})
+    dividends = pd.DataFrame(
+        {'day': [days[10]], 'instrument': ['A0'], 'currency': 'EUR', 'amount': [5.0], 'amount_base': [5.0]}
+    )
+    deposits = pd.DataFrame(
+        {'day': [days[0], days[20]], 'currency': 'EUR', 'amount': [2000.0, 500.0], 'amount_base': [2000.0, 500.0]}
+    )
     data = backtest_portfolio(
         prices_df=prices,
         account=Account('Portfolio EUR', Brokers.DEGIRO, 'config_2.json', 'EUR'),

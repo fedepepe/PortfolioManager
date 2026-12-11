@@ -79,13 +79,16 @@ def degiro_ledger(account: Account) -> AccountLedger:
         ]
     )
     return AccountLedger(
-        trades=_trades(tx_hist_df),
+        trades=_trades(tx_hist_df, account.currency),
         cash=cash,
         instruments=products_df.loc[product_ids, ['symbol', 'currency']],
         prices=prices,
         fx_rates=fx_rates,
         # adjusted closing prices from Yahoo Finance (or the database when offline), labelled by product id
         adjusted_prices=get_portfolio_adj_prices(account=account).prices,
+        # Degiro converts the foreign amounts into the base currency (the trades at once, the dividends in a day or
+        # two: at the rate the dividend conversions give)
+        cash_currencies=[account.currency],
     )
 
 
@@ -99,15 +102,20 @@ def trade_units(tx_hist_df: pd.DataFrame) -> np.ndarray:
     return np.where(np.isclose(quantity * price, -total, rtol=1e-3), quantity, -total / price)
 
 
-def _trades(tx_hist_df: pd.DataFrame) -> pd.DataFrame:
-    # the ledger's trades: by time, the day without time
+def _trades(tx_hist_df: pd.DataFrame, base_currency: str) -> pd.DataFrame:
+    # the ledger's trades: by time, the day without time; they settle in the base currency (Degiro converts at once)
+    amount = tx_hist_df[TxHistFields.total_in_base_currency].to_numpy()
+    fees = tx_hist_df[TxHistFields.total_fees_in_base_currency].to_numpy()
     trades = pd.DataFrame(
         {
             'day': [reset_time(ts) for ts in tx_hist_df.index],
             'instrument': tx_hist_df[TxHistFields.product_id].to_list(),
             'units': trade_units(tx_hist_df),
-            'amount_base': tx_hist_df[TxHistFields.total_in_base_currency].to_numpy(),
-            'fees_base': tx_hist_df[TxHistFields.total_fees_in_base_currency].to_numpy(),
+            'currency': base_currency,
+            'amount': amount,
+            'fees': fees,
+            'amount_base': amount,
+            'fees_base': fees,
         },
         index=tx_hist_df.index,
     )

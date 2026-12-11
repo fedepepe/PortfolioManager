@@ -7,14 +7,18 @@ from portfolio_manager.brokers.degiro.transactions import TxHistFields as F
 
 
 def test_trades_change_units_and_cash():
-    pf = AccountPortfolio(tickers=[1, 2], initial_cash_balance=10_000.0)
+    pf = AccountPortfolio(tickers=[1, 2], base_currency='CHF', initial_cash_balance=10_000.0)
+    amounts, fees = [-250.0, -1970.0, 110.0], [-1.0, -1.0, -1.0]  # two purchases, a sale
     pf.rebalance(
         trades=pd.DataFrame(
             {
                 'instrument': [1, 2, 1],
                 'units': [10.0, 20.0, -4.0],
-                'amount_base': [-250.0, -1970.0, 110.0],  # two purchases, a sale
-                'fees_base': [-1.0, -1.0, -1.0],
+                'currency': 'CHF',
+                'amount': amounts,
+                'fees': fees,
+                'amount_base': amounts,
+                'fees_base': fees,
             }
         )
     )

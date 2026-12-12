@@ -125,24 +125,26 @@ def backtest_ledger(account: Account, ledger: AccountLedger) -> PortfolioBacktes
     dividends = ledger.cash_of(CashKind.DIVIDEND)
     deposits = ledger.cash_of(CashKind.DEPOSIT)
     costs = ledger.cash_of(CashKind.ACCOUNT_COST)
+    interest = ledger.cash_of(CashKind.INTEREST)
     conversions = ledger.cash_of(CashKind.CONVERSION)
 
     ts_start = trades['day'].iloc[0] - pd.tseries.offsets.BDay(1)
     prices_df = ledger.prices.loc[ledger.prices.index >= ts_start, product_ids].ffill()
     fx_rates_df = ledger.fx_rates.loc[ledger.fx_rates.index >= ts_start, :].reindex(prices_df.index).ffill()
-    # the backtest day of each cash event: its value date (deposits before the backtest: its first day); account costs
-    # and conversions on the first day on or after it
+    # the backtest day of each cash event: its value date (deposits before the backtest: its first day); account costs,
+    # interest and conversions on the first day on or after it
     dividends['day'] = [reset_time(ts) for ts in dividends['value_date']]
     deposits['day'] = [max(reset_time(ts), prices_df.index[0]) for ts in deposits['value_date']]
     costs['day'] = first_day_on_or_after(costs['value_date'], prices_df.index)
+    interest['day'] = first_day_on_or_after(interest['value_date'], prices_df.index)
     conversions['day'] = first_day_on_or_after(conversions['value_date'], prices_df.index)
     for events in (dividends, deposits):
         assert all(d in prices_df.index for d in events['day'])
-    for events in (dividends, deposits, costs, conversions):
+    for events in (dividends, deposits, costs, interest, conversions):
         fill_amount_base(events, fx_rates_df, base)
     fill_amount_base(trades, fx_rates_df, base, columns=(('amount', 'amount_base'), ('fees', 'fees_base')))
     if ledger.cash_currencies is not None:
-        for flows in (trades, dividends, deposits, costs, conversions):
+        for flows in (trades, dividends, deposits, costs, interest, conversions):
             credit_in_base_currency(flows, ledger.cash_currencies, base)
 
     product_curr = ledger.instruments['currency'].to_list()
@@ -157,6 +159,7 @@ def backtest_ledger(account: Account, ledger: AccountLedger) -> PortfolioBacktes
         fx_rates_df=fx_rates_df,
         deposits_df=deposits,
         costs_df=costs,
+        interest_df=interest if not interest.empty else None,
         conversions_df=conversions if not conversions.empty else None,
         close_adj_df=ledger.adjusted_prices,
         id_symbol_map=dict(zip(product_ids, ledger.instruments['symbol'].to_list(), strict=True)),

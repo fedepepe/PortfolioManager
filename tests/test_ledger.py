@@ -93,3 +93,23 @@ def test_adapter_of_each_broker():
     other = Account('Other', SimpleNamespace(value='Other broker'), 'other.json', 'CHF')
     with pytest.raises(NotImplementedError, match='Other broker'):
         broker_adapter(other)
+
+
+def test_interest_in_the_cash_result():
+    # interest on the cash: in the cash result (with the rate moves on the foreign cash), not in the account costs
+    base = ledger()
+    interest = pd.DataFrame(
+        [
+            cash_event('2024-01-09 01:00', CashKind.INTEREST, '2024-01-08', 'CHF', -0.50),
+            cash_event('2024-01-10 01:00', CashKind.INTEREST, '2024-01-09', 'USD', 1.00),  # credited in CHF (0.90)
+        ]
+    ).set_index('booked')[CASH_COLUMNS]
+    base.cash = pd.concat([base.cash, interest])
+    without = backtest_ledger(ACCOUNT, ledger())
+    data = backtest_ledger(ACCOUNT, base)
+    assert data.cum_pnl['Cash result'].iloc[-1] == pytest.approx(-0.50 + 0.90)
+    assert data.account_costs.equals(without.account_costs)
+    assert data.nav.iloc[-1] == pytest.approx(without.nav.iloc[-1] - 0.50 + 0.90)
+    total = data.cum_pnl.iloc[-1].sum() + data.deposits.iloc[1:].sum()
+    assert data.nav.iloc[-1] - data.nav.iloc[0] == pytest.approx(total)
+    assert 'Cash result' not in without.cum_pnl  # no interest, no foreign cash

@@ -2,7 +2,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from portfolio_manager.backtest.engine import CURRENCY_RESULT, backtest_portfolio
+from portfolio_manager.backtest.engine import CASH_RESULT, backtest_portfolio
 from portfolio_manager.backtest.workflows import backtest_ledger
 from portfolio_manager.brokers.ledger import CASH_COLUMNS, AccountLedger, CashKind
 from portfolio_manager.config.accounts import Account, Brokers
@@ -81,7 +81,7 @@ def test_conversion_cost_and_currency_result():
     assert data.account_costs.loc[DAYS[2]] == pytest.approx(1100.0 * 0.90 - 1000.0)
     assert data.account_costs.drop(DAYS[2]).abs().max() == pytest.approx(0.0)
     # the currency result: the rise of the dollar on the dollars held the day before, only
-    daily = data.cum_pnl[CURRENCY_RESULT].diff().fillna(data.cum_pnl[CURRENCY_RESULT])
+    daily = data.cum_pnl[CASH_RESULT].diff().fillna(data.cum_pnl[CASH_RESULT])
     assert daily.loc[DAYS[5]] == pytest.approx(209.0 * (1.00 - 0.90))
     assert daily.drop(DAYS[5]).abs().max() == pytest.approx(0.0, abs=1e-9)
     # the instruments' PnLs (the stock's includes the rise of the dollar), the account costs, the currency result and
@@ -97,7 +97,7 @@ def test_account_keeping_its_base_currency_only_has_no_currency_result():
     ledger.cash = ledger.cash[ledger.cash['currency'] == 'CHF']
     ledger.cash_currencies = ['CHF']  # the dollars of the trade are converted at once
     data = backtest_ledger(ACCOUNT, ledger)
-    assert data.cash_balances is None and CURRENCY_RESULT not in data.cum_pnl
+    assert data.cash_balances is None and CASH_RESULT not in data.cum_pnl
     assert data.units['Cash'].iloc[-1] == pytest.approx(5000.0 - 900.0 - 0.90)
 
 
@@ -132,7 +132,7 @@ def test_dividend_sold_for_the_base_currency():
     data = backtest_ledger(ACCOUNT, ledger)
     assert data.dividends[2].sum() == pytest.approx(90.0)  # at the market rate of its day
     assert data.account_costs.sum() == pytest.approx(-1.0)  # the conversion
-    assert data.cum_pnl[CURRENCY_RESULT].iloc[-1] == pytest.approx(10.0)  # the rise of the dollar
+    assert data.cum_pnl[CASH_RESULT].iloc[-1] == pytest.approx(10.0)  # the rise of the dollar
     # both are the dividend's: with them, the 99 CHF received
     assert data.dividend_currency_effects[2].sum() == pytest.approx(10.0 - 1.0)
     assert data.yield_dividends.loc['2024', 2].iloc[0] == pytest.approx(99.0 / 900.0)

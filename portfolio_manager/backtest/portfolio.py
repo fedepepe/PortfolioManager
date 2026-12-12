@@ -190,11 +190,11 @@ class PortfolioBacktestData:
     dividends: pd.DataFrame | None = None
     fx_rates: pd.DataFrame | None = None
     deposits: pd.Series | None = None
-    account_costs: pd.Series | None = None  # daily interest, fees and other costs of no instrument (account backtests)
+    account_costs: pd.Series | None = None  # daily fees of no instrument, costs of the conversions (account backtests)
     # account backtests holding foreign cash: the balance of each currency (date x currency, in that currency)
     cash_balances: pd.DataFrame | None = None
     # and the currency effects on the cash of each instrument's dividends (month x instrument, in the base currency):
-    # the rate moves while held and the costs of converting it, part of the currency result and of the account costs
+    # the rate moves while held and the costs of converting it, part of the cash result and of the account costs
     dividend_currency_effects: pd.DataFrame | None = None
     cum_time_weighted_return: pd.Series | None = None  # from 0 on the first day (see cum_time_weighted_return)
     close_adj: pd.DataFrame | None = None

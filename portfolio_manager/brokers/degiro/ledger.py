@@ -24,9 +24,11 @@ DEPOSIT_PATTERN = 'Deposito|Prelievo'  # deposits and withdrawals
 TRADE_PATTERN = r'^(?:Acquisto|Vendita) \d'  # a trade's line: its quantity (not 'Acquisto Cedola': accrued interest)
 SPLIT_PATTERN = 'FRAZIONAMENTO'  # split adjustment: one movement out (old units), one in (new units)
 PRODUCT_CHANGE_PATTERN = 'CAMBIO'  # product change: a sale of the old product and a purchase of the new one
-# account costs: interest on cash (paid or received), exchange connection fees, Degiro's former money-market fund (its
-# valuation and compensation); in the results as their own column, not an instrument's
-ACCOUNT_COST_PATTERN = r'Flatex Interest$|^Interesse|Costi di connessione|Fondo Comune Monetario|Compensazione FCM'
+# account costs: the exchange connection fees; in the results as their own column, not an instrument's
+ACCOUNT_COST_PATTERN = 'Costi di connessione'
+# interest on cash (paid or received), and Degiro's former money-market fund holding the cash in its place (its
+# valuation and compensation); in the results with the rate moves on the foreign cash (the cash result)
+INTEREST_PATTERN = r'Flatex Interest$|^Interesse|Fondo Comune Monetario|Compensazione FCM'
 # lines of the statement accounted for elsewhere or not changing the wealth: the trades and their costs (in the
 # transactions), the transfers between Degiro and the flatex cash account, flatex interest of zero
 ELSEWHERE_PATTERN = (
@@ -56,11 +58,15 @@ def degiro_ledger(account: Account) -> AccountLedger:
     deposits_df = movements_df.loc[movements_df['description'].str.contains(DEPOSIT_PATTERN), :].copy()
     costs_df = movements_df.loc[movements_df['description'].str.contains(ACCOUNT_COST_PATTERN), :]
     costs_df = costs_df.dropna(subset=['change']).copy()
+    interest_df = movements_df.loc[movements_df['description'].str.contains(INTEREST_PATTERN), :]
+    interest_df = interest_df.dropna(subset=['change']).copy()
 
     products_df = adjust_prod_column_labels(load_portfolio_products(account=account))
     products_df['symbol'] = products_df['symbol'].fillna(products_df['name'])
     currencies = set(products_df['currency'].to_list() + dividends_df['currency'].to_list())
-    currencies = sorted(currencies | set(costs_df['currency'].to_list()) | set(conversions_df['currency'].to_list()))
+    for flows in (costs_df, interest_df, conversions_df):
+        currencies |= set(flows['currency'].to_list())
+    currencies = sorted(currencies)
     fx_rates = load_fx_rates(
         curr_foreign_lst=[c for c in currencies if c != account.currency], account=account, index=prices.index
     )
@@ -80,6 +86,7 @@ def degiro_ledger(account: Account) -> AccountLedger:
             _cash_events(dividends_df, CashKind.DIVIDEND),
             _cash_events(deposits_df, CashKind.DEPOSIT),
             _cash_events(costs_df, CashKind.ACCOUNT_COST),
+            _cash_events(interest_df, CashKind.INTEREST),
             _cash_events(conversions_df, CashKind.CONVERSION),
         ]
     )
@@ -197,6 +204,7 @@ def warn_unknown_movements(account: Account, movements_df: pd.DataFrame):
             SPLIT_PATTERN,
             PRODUCT_CHANGE_PATTERN,
             ACCOUNT_COST_PATTERN,
+            INTEREST_PATTERN,
             ELSEWHERE_PATTERN,
         ]
     )

@@ -13,9 +13,9 @@ from portfolio_manager.config.accounts import Account
 
 logger = logging.getLogger(__name__)
 
-ACCOUNT_COSTS = 'Account costs'  # column of the cumulative PnL: interest, fees and other costs of no instrument
-# column of the cumulative PnL of an account holding foreign cash: the change of the rates on it
-CURRENCY_RESULT = 'Currency result'
+ACCOUNT_COSTS = 'Account costs'  # column of the cumulative PnL: fees of no instrument, costs of the conversions
+# column of the cumulative PnL of an account: the result of its cash, interest and the rate moves on the foreign cash
+CASH_RESULT = 'Cash result'
 
 
 def align_to_index(dates: pd.DatetimeIndex, index: pd.DatetimeIndex) -> pd.DatetimeIndex:
@@ -45,7 +45,7 @@ class _DailyRecords:
     cash_balance: np.ndarray
     deposits: np.ndarray
     account_costs: np.ndarray
-    currency_result: np.ndarray
+    cash_result: np.ndarray
     dividend_fx: np.ndarray  # currency effects on the cash of each instrument's dividends
     cash_balances: list  # balance of each currency (dict) per day, with foreign cash
 
@@ -62,7 +62,7 @@ class _DailyRecords:
             cash_balance=np.zeros(n_days),
             deposits=np.zeros(n_days),
             account_costs=np.zeros(n_days),
-            currency_result=np.zeros(n_days),
+            cash_result=np.zeros(n_days),
             dividend_fx=np.zeros_like(prices_df),
             cash_balances=[],
         )
@@ -81,6 +81,7 @@ def backtest_portfolio(
     fx_rates_df: pd.DataFrame | None = None,
     deposits_df: pd.DataFrame | None = None,
     costs_df: pd.DataFrame | None = None,
+    interest_df: pd.DataFrame | None = None,
     conversions_df: pd.DataFrame | None = None,
     close_adj_df: pd.DataFrame | None = None,
     freq_rebalancing: str | None = None,
@@ -90,12 +91,14 @@ def backtest_portfolio(
     fixed weights rebalanced every freq_rebalancing), target units by date, or the trades of an account (ledger trades,
     see brokers.ledger). The cash also receives the dividends (dividends_df: day, instrument, currency, amount,
     amount_base), the deposits and withdrawals (deposits_df: day, currency, amount, amount_base; left out of the
-    performance), the account costs (costs_df: same columns; interest, fees not of an instrument; part of the
-    performance, in the cumulative PnL as their own column) and the legs of the currency conversions (conversions_df:
+    performance), the account costs (costs_df: same columns; fees not of an instrument; part of the performance, in
+    the cumulative PnL as their own column), the interest on the cash (interest_df: same columns; part of the
+    performance, in the cash result) and the legs of the currency conversions (conversions_df:
     same columns, by booking time: the legs of a conversion share it; amount_base: the market value of each leg, the sum
     of the legs the cost of the conversion, an account cost). An account keeps its cash in each currency of these flows
-    (initial_cash_balance: in the base currency), valued at the rates of fx_rates_df; its currency result (see
-    AccountPortfolio) is a column of the cumulative PnL. Simulated portfolios keep the base currency only.
+    (initial_cash_balance: in the base currency), valued at the rates of fx_rates_df. Its cash result, a column of the
+    cumulative PnL: the interest and the currency result (see AccountPortfolio). Simulated portfolios keep the base
+    currency only.
 
     The yields of each instrument and year are on the average cost of its units held: the dividends (yield_dividends)
     and the whole PnL (yield_total), both with the currency effects on the cash of the instrument's dividends.
@@ -111,7 +114,7 @@ def backtest_portfolio(
     if target_units is not None:
         target_units = align_df_to_index(target_units, prices_df.index)
 
-    flows = [f for f in (trades_df, dividends_df, deposits_df, costs_df, conversions_df) if f is not None]
+    flows = [f for f in (trades_df, dividends_df, deposits_df, costs_df, interest_df, conversions_df) if f is not None]
     foreign = _foreign_currencies(flows, curr_base) if account is not None else []
     portfolio = _build_portfolio(prices_df, account, curr_base, initial_cash_balance, foreign)
     rebalancing_dates = _rebalancing_dates(prices_df.index, freq_rebalancing)
@@ -142,10 +145,12 @@ def backtest_portfolio(
             records.deposits[t] = _book_cash(portfolio, date, deposits_df)
         if costs_df is not None:
             records.account_costs[t] = _book_cash(portfolio, date, costs_df)
+        if interest_df is not None:
+            records.cash_result[t] = _book_cash(portfolio, date, interest_df)
         if conversions_df is not None:
             records.account_costs[t] += _book_conversions(portfolio, date, conversions_df)
         if foreign:
-            records.currency_result[t] = portfolio.currency_result
+            records.cash_result[t] += portfolio.currency_result
             records.dividend_fx[t, :] = portfolio.dividend_fx
             records.cash_balances.append(portfolio.cash_balances())
         records.units[t, :] = portfolio.current_units
@@ -162,6 +167,7 @@ def backtest_portfolio(
         id_symbol_map,
         has_account_costs=costs_df is not None or conversions_df is not None,
         has_foreign_cash=bool(foreign),
+        has_cash_result=bool(foreign) or interest_df is not None,
     )
 
 
@@ -261,8 +267,8 @@ def _add_dividends(
 
 def _book_cash(portfolio: PortfolioGeneric, date: pd.Timestamp, cash_flows: pd.DataFrame) -> float:
     """Adds the cash flows of the date (day, currency, amount, amount_base; negative: out of the account) to the cash
-    of their currency; returns the total of their base amounts (counted in the results: deposits, account costs, the
-    costs of the conversions).
+    of their currency; returns the total of their base amounts (counted in the results: deposits, account costs,
+    interest).
     """
     day = cash_flows.loc[cash_flows['day'] == date, :]
     for currency in day['currency'].unique():
@@ -317,6 +323,7 @@ def _to_backtest_data(
     id_symbol_map: dict | None,
     has_account_costs: bool = False,
     has_foreign_cash: bool = False,
+    has_cash_result: bool = False,
 ) -> PortfolioBacktestData:
     index, columns = prices_df.index, prices_df.columns
 
@@ -349,15 +356,14 @@ def _to_backtest_data(
     yield_total = daily_pnl.resample('Y').sum().div(basis_held.resample('Y').mean())
     yield_total.loc['Total', :] = yield_total.sum()
     account_costs = pd.Series(records.account_costs, name=ACCOUNT_COSTS, index=index) if has_account_costs else None
-    # the instruments' PnLs, the account costs, the currency result and the deposits add up to the change of the NAV
+    # the instruments' PnLs, the account costs, the cash result and the deposits add up to the change of the NAV
     # from the first day: like the instruments' PnLs, the other columns leave out the first day, in its NAV already
     # (e.g. costs from before the backtest, booked on its first day)
     if account_costs is not None:
         cum_pnl[ACCOUNT_COSTS] = _cumulative_from_second_day(account_costs)
-    cash_balances = None
-    if has_foreign_cash:
-        cum_pnl[CURRENCY_RESULT] = _cumulative_from_second_day(pd.Series(records.currency_result, index=index))
-        cash_balances = pd.DataFrame(records.cash_balances, index=index)
+    if has_cash_result:
+        cum_pnl[CASH_RESULT] = _cumulative_from_second_day(pd.Series(records.cash_result, index=index))
+    cash_balances = pd.DataFrame(records.cash_balances, index=index) if has_foreign_cash else None
     # the return without the effect of deposits and withdrawals
     cum_twr = cum_time_weighted_return(nav, deposits)
     units['Cash'] = records.cash_balance

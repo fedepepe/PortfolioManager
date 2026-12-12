@@ -34,7 +34,10 @@ class CashKind(str, Enum):
 
     DIVIDEND = 'dividend'  # dividends, coupons and their withholding taxes (of an instrument)
     DEPOSIT = 'deposit'  # deposits and withdrawals (in the base currency): left out of the performance
-    ACCOUNT_COST = 'account cost'  # interest on cash, fees of no instrument: part of the performance
+    ACCOUNT_COST = 'account cost'  # fees of no instrument: part of the performance
+    # interest on cash, paid or received (and the result of a fund holding the cash in its place): part of the
+    # performance, the result of the cash with the rate moves on the foreign cash
+    INTEREST = 'interest'
     CONVERSION = 'conversion'  # one leg of a currency conversion: its rate against the market's is an account cost
 
 

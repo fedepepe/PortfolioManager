@@ -16,8 +16,8 @@ class AccountPortfolio(PortfolioGeneric):
 
     The currency result of a day: the change of the rates on the foreign balances of the day before, plus, for each
     cash flow booked, its value at the rate of the day less the base amount counted for it elsewhere (in the PnL of an
-    instrument, the account costs or the deposits). With it, the PnLs, the account costs, the deposits and the currency
-    result (with the interest: the cash result) add up to the change of the NAV.
+    instrument, the other account costs or the deposits). With it, the PnLs, the other account costs, the deposits and
+    the currency result (with the interest: the cash result) add up to the change of the NAV.
 
     The cash of the dividends: each foreign balance keeps the part of it that comes from the dividends of each
     instrument; a payment out of the balance spends every part in proportion. The rate moves on these parts (and the

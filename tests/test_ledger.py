@@ -4,6 +4,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from portfolio_manager.backtest.engine import OTHER_ACCOUNT_COSTS
 from portfolio_manager.backtest.workflows import backtest_ledger
 from portfolio_manager.brokers.base import broker_adapter
 from portfolio_manager.brokers.degiro.adapter import DegiroAdapter
@@ -48,7 +49,9 @@ def ledger(cash_currencies: list[str] | None = ('CHF',)) -> AccountLedger:
             cash_event('2024-01-08 09:00', CashKind.DEPOSIT, '2024-01-08', 'CHF', 1000.0),
             cash_event('2024-01-09 05:00', CashKind.DIVIDEND, '2024-01-08', 'USD', 10.0, instrument=2),  # no rate
             cash_event('2024-01-10 05:00', CashKind.DIVIDEND, '2024-01-09', 'USD', 10.0, 2, amount_base=8.5),
-            cash_event('2024-01-02 05:00', CashKind.ACCOUNT_COST, '2023-12-29', 'USD', -1.0),  # before the backtest
+            cash_event(
+                '2024-01-02 05:00', CashKind.OTHER_ACCOUNT_COST, '2023-12-29', 'USD', -1.0
+            ),  # before the backtest
         ]
     ).set_index('booked')[CASH_COLUMNS]
     return AccountLedger(
@@ -70,8 +73,8 @@ def test_backtest_of_a_ledger():
     assert data.dividends[2].sum() == pytest.approx(9.0 + 8.5)
     # the cost before the backtest on its second day: the first one holds the deposit before the first trade only, the
     # NAV starts from it
-    assert data.account_costs.sum() == pytest.approx(-0.90)
-    assert data.account_costs.loc[DAYS[1]] == pytest.approx(-0.90)
+    assert data.other_account_costs.sum() == pytest.approx(-0.90)
+    assert data.other_account_costs.loc[DAYS[1]] == pytest.approx(-0.90)
     assert data.nav.iloc[0] == 5000.0
     assert data.deposits.loc[DAYS[0]] == 5000.0 and data.deposits.loc[DAYS[5]] == 1000.0
     assert data.deposits.sum() == 6000.0
@@ -79,7 +82,7 @@ def test_backtest_of_a_ledger():
     assert data.units['Cash'].iloc[-1] == pytest.approx(cash)
     assert data.nav.iloc[-1] == pytest.approx(cash + 10 * 100.0 + 4 * 45.0)
     # the cost is in the cumulative PnL: the PnLs and the deposits add up to the change of the NAV from the first day
-    assert data.cum_pnl['Account costs'].iloc[-1] == pytest.approx(-0.90)
+    assert data.cum_pnl[OTHER_ACCOUNT_COSTS].iloc[-1] == pytest.approx(-0.90)
     total = data.cum_pnl.iloc[-1].sum() + data.deposits.iloc[1:].sum()
     assert data.nav.iloc[-1] - data.nav.iloc[0] == pytest.approx(total)
     assert data.id_symbol_map == {1: 'CH1', 2: 'US2'}
@@ -98,7 +101,7 @@ def test_adapter_of_each_broker():
 
 
 def test_interest_in_the_cash_result():
-    # interest on the cash: in the cash result (with the rate moves on the foreign cash), not in the account costs
+    # interest on the cash: in the cash result (with the rate moves on the foreign cash), not in the other account costs
     base = ledger()
     interest = pd.DataFrame(
         [
@@ -110,7 +113,7 @@ def test_interest_in_the_cash_result():
     without = backtest_ledger(ACCOUNT, ledger())
     data = backtest_ledger(ACCOUNT, base)
     assert data.cum_pnl['Cash result'].iloc[-1] == pytest.approx(-0.50 + 0.90)
-    assert data.account_costs.equals(without.account_costs)
+    assert data.other_account_costs.equals(without.other_account_costs)
     assert data.nav.iloc[-1] == pytest.approx(without.nav.iloc[-1] - 0.50 + 0.90)
     total = data.cum_pnl.iloc[-1].sum() + data.deposits.iloc[1:].sum()
     assert data.nav.iloc[-1] - data.nav.iloc[0] == pytest.approx(total)

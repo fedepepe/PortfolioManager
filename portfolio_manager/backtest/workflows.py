@@ -30,6 +30,8 @@ from portfolio_manager.utils.dates import reset_time
 logger = logging.getLogger(__name__)
 
 BACKTESTS = 'backtests'  # kind of derived result (folder of the Parquet tables)
+# former name -> name of the tables of a backtest, for the backtests saved before the renaming (until saved again)
+FORMER_TABLE_NAMES = {'account_costs': 'other_account_costs'}
 
 
 def _backtest_tables(hist_portfolio_data: PortfolioBacktestData) -> dict[str, pd.DataFrame | pd.Series]:
@@ -68,12 +70,19 @@ def load_backtest_data(name: str, fields: list[str] | None = None) -> PortfolioB
         return load_backtest_data_excel(name, fields=fields)  # saved before the Parquet tables
     attributes = load_attributes(folder)
     id_symbol_map = attributes.get('id_symbol_map')
+    if fields is not None:
+        fields = fields + [old for old, new in FORMER_TABLE_NAMES.items() if new in fields]
     return PortfolioBacktestData(
         name=name,
         freq=attributes.get('freq'),
         id_symbol_map=dict(id_symbol_map) if id_symbol_map is not None else None,
-        **load_tables(folder, names=fields),
+        **_with_current_names(load_tables(folder, names=fields)),
     )
+
+
+def _with_current_names(tables: dict) -> dict:
+    """The tables of a backtest under their current names (see FORMER_TABLE_NAMES)."""
+    return {FORMER_TABLE_NAMES.get(name, name): table for name, table in tables.items()}
 
 
 def backtest_saved_at(name: str) -> float | None:
@@ -85,12 +94,12 @@ def backtest_saved_at(name: str) -> float | None:
     return os.path.getmtime(excel_file) if os.path.isfile(excel_file) else None
 
 
-BACKTEST_SERIES_FIELDS = ['nav', 'cum_time_weighted_return', 'deposits', 'account_costs']
+BACKTEST_SERIES_FIELDS = ['nav', 'cum_time_weighted_return', 'deposits', 'other_account_costs']
 
 
 def load_backtest_data_excel(name: str, fields: list[str] | None = None) -> PortfolioBacktestData:
     """Backtest saved as an Excel file (before the Parquet tables)."""
-    data_dict = fu.load_df_dict_from_excel(file_name=name, folder_name=DATA_DIR)
+    data_dict = _with_current_names(fu.load_df_dict_from_excel(file_name=name, folder_name=DATA_DIR))
     if fields is not None:
         data_dict = {k: v for k, v in data_dict.items() if k in fields}
     # series are saved as one-column sheets: restore them as series
@@ -125,7 +134,7 @@ def backtest_ledger(account: Account, ledger: AccountLedger) -> PortfolioBacktes
     product_ids = ledger.instruments.index.to_list()
     dividends = ledger.cash_of(CashKind.DIVIDEND)
     deposits = ledger.cash_of(CashKind.DEPOSIT)
-    costs = ledger.cash_of(CashKind.ACCOUNT_COST)
+    other_account_costs = ledger.cash_of(CashKind.OTHER_ACCOUNT_COST)
     interest = ledger.cash_of(CashKind.INTEREST)
     conversions = ledger.cash_of(CashKind.CONVERSION)
 
@@ -133,19 +142,19 @@ def backtest_ledger(account: Account, ledger: AccountLedger) -> PortfolioBacktes
     ts_start = ledger.prices.index[max(first_trade - 2, 0)]
     prices_df = ledger.prices.loc[ledger.prices.index >= ts_start, product_ids].ffill()
     fx_rates_df = ledger.fx_rates.loc[ledger.fx_rates.index >= ts_start, :].reindex(prices_df.index).ffill()
-    # the backtest day of each cash event: its value date (deposits before the backtest: its first day); account costs,
-    # interest and conversions on the first day on or after it, from the second one
+    # the backtest day of each cash event: its value date (deposits before the backtest: its first day); other account
+    # costs, interest and conversions on the first day on or after it, from the second one
     dividends['day'] = [reset_time(ts) for ts in dividends['value_date']]
     deposits['day'] = [max(reset_time(ts), prices_df.index[0]) for ts in deposits['value_date']]
-    for events in (costs, interest, conversions):
+    for events in (other_account_costs, interest, conversions):
         events['day'] = first_day_on_or_after(events['value_date'], prices_df.index[1:])
     for events in (dividends, deposits):
         assert all(d in prices_df.index for d in events['day'])
-    for events in (dividends, deposits, costs, interest, conversions):
+    for events in (dividends, deposits, other_account_costs, interest, conversions):
         fill_amount_base(events, fx_rates_df, base)
     fill_amount_base(trades, fx_rates_df, base, columns=(('amount', 'amount_base'), ('fees', 'fees_base')))
     if ledger.cash_currencies is not None:
-        for flows in (trades, dividends, deposits, costs, interest, conversions):
+        for flows in (trades, dividends, deposits, other_account_costs, interest, conversions):
             credit_in_base_currency(flows, ledger.cash_currencies, base)
 
     product_curr = ledger.instruments['currency'].to_list()
@@ -159,7 +168,7 @@ def backtest_ledger(account: Account, ledger: AccountLedger) -> PortfolioBacktes
         dividends_df=dividends,
         fx_rates_df=fx_rates_df,
         deposits_df=deposits,
-        costs_df=costs,
+        other_account_costs_df=other_account_costs,
         interest_df=interest if not interest.empty else None,
         conversions_df=conversions if not conversions.empty else None,
         close_adj_df=ledger.adjusted_prices,

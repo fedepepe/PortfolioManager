@@ -11,7 +11,7 @@ A broker adapter (brokers.base) reads its own records (statements, transactions,
   missing), currency, amount (in that currency; out of the account: negative) and amount_base: the amount in the base
   currency when the broker's records fix it (e.g. the rate a dividend was converted at), missing otherwise. A currency
   conversion is two events, one per currency (the currency sold: negative), each with amount_base its value at the
-  market rate (missing: of its day): the sum of the two is the cost of the conversion, an account cost.
+  market rate (missing: of its day): the sum of the two is the cost of the conversion, one of the other account costs.
 - cash_currencies: the currencies the account keeps cash in (None: every currency of its trades and cash events).
   Amounts in another currency are credited in the base currency on arrival, at their amount_base (e.g. Degiro
   converting a foreign dividend automatically). Missing base amounts are converted at the market rate of their day.
@@ -34,11 +34,12 @@ class CashKind(str, Enum):
 
     DIVIDEND = 'dividend'  # dividends, coupons and their withholding taxes (of an instrument)
     DEPOSIT = 'deposit'  # deposits and withdrawals (in the base currency): left out of the performance
-    ACCOUNT_COST = 'account cost'  # fees of no instrument: part of the performance
+    # fees of no instrument (the costs of the trades are in the trades): part of the performance
+    OTHER_ACCOUNT_COST = 'other account cost'
     # interest on cash, paid or received (and the result of a fund holding the cash in its place): part of the
     # performance, the result of the cash with the rate moves on the foreign cash
     INTEREST = 'interest'
-    CONVERSION = 'conversion'  # one leg of a currency conversion: its rate against the market's is an account cost
+    CONVERSION = 'conversion'  # one leg of a currency conversion: its rate against the market's: an other account cost
 
 
 TRADE_COLUMNS = ['day', 'instrument', 'units', 'currency', 'amount', 'fees', 'amount_base', 'fees_base']

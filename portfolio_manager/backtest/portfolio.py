@@ -71,8 +71,8 @@ class PortfolioGeneric:
 
     def book(self, currency: str, amount: float, counted_base: float, instrument=None):
         """Book a cash flow (negative: out) in a currency; counted_base: its value in the base currency as counted in
-        the results elsewhere (PnL of an instrument, account costs, deposits); instrument: the one paying a dividend.
-        One currency only: the base.
+        the results elsewhere (PnL of an instrument, other account costs, deposits); instrument: the one paying a
+        dividend. One currency only: the base.
         """
         if currency != self.currency_base:
             raise ValueError(f'{self.name} keeps cash in {self.currency_base} only, not in {currency}')
@@ -190,11 +190,12 @@ class PortfolioBacktestData:
     dividends: pd.DataFrame | None = None
     fx_rates: pd.DataFrame | None = None
     deposits: pd.Series | None = None
-    account_costs: pd.Series | None = None  # daily fees of no instrument, costs of the conversions (account backtests)
+    # account backtests: the daily costs other than the trades' (fees of no instrument, costs of the conversions)
+    other_account_costs: pd.Series | None = None
     # account backtests holding foreign cash: the balance of each currency (date x currency, in that currency)
     cash_balances: pd.DataFrame | None = None
     # and the currency effects on the cash of each instrument's dividends (month x instrument, in the base currency):
-    # the rate moves while held and the costs of converting it, part of the cash result and of the account costs
+    # the rate moves while held and the costs of converting it, part of the cash result and of the other account costs
     dividend_currency_effects: pd.DataFrame | None = None
     cum_time_weighted_return: pd.Series | None = None  # from 0 on the first day (see cum_time_weighted_return)
     close_adj: pd.DataFrame | None = None

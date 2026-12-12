@@ -80,7 +80,6 @@ def backtest_portfolio(
     deposits_df: pd.DataFrame | None = None,
     costs_df: pd.DataFrame | None = None,
     conversions_df: pd.DataFrame | None = None,
-    initial_foreign_cash: dict[str, float] | None = None,
     close_adj_df: pd.DataFrame | None = None,
     freq_rebalancing: str | None = None,
     id_symbol_map: dict | None = None,
@@ -92,9 +91,9 @@ def backtest_portfolio(
     performance), the account costs (costs_df: same columns; interest, fees not of an instrument; part of the
     performance, in the cumulative PnL as their own column) and the legs of the currency conversions (conversions_df:
     same columns; amount_base: the market value of each leg, the sum of the legs the cost of the conversion, an account
-    cost). An account keeps its cash in each currency of these flows (initial_foreign_cash: the balances before
-    the first day, besides initial_cash_balance in the base currency), valued at the rates of fx_rates_df; its currency
-    result (see AccountPortfolio) is a column of the cumulative PnL. Simulated portfolios keep the base currency only.
+    cost). An account keeps its cash in each currency of these flows (initial_cash_balance: in the base currency),
+    valued at the rates of fx_rates_df; its currency result (see AccountPortfolio) is a column of the cumulative PnL.
+    Simulated portfolios keep the base currency only.
     """
     if name is None and account is None:
         raise AttributeError
@@ -108,8 +107,8 @@ def backtest_portfolio(
         target_units = align_df_to_index(target_units, prices_df.index)
 
     flows = [f for f in (trades_df, dividends_df, deposits_df, costs_df, conversions_df) if f is not None]
-    foreign = _foreign_currencies(flows, initial_foreign_cash, curr_base) if account is not None else []
-    portfolio = _build_portfolio(prices_df, account, curr_base, initial_cash_balance, foreign, initial_foreign_cash)
+    foreign = _foreign_currencies(flows, curr_base) if account is not None else []
+    portfolio = _build_portfolio(prices_df, account, curr_base, initial_cash_balance, foreign)
     rebalancing_dates = _rebalancing_dates(prices_df.index, freq_rebalancing)
     trade_dates = set(trades_df['day']) if trades_df is not None else set()
     records = _DailyRecords.empty(prices_df)
@@ -160,9 +159,9 @@ def backtest_portfolio(
     )
 
 
-def _foreign_currencies(flows: list[pd.DataFrame], initial_foreign_cash: dict | None, base: str) -> list[str]:
-    """The currencies other than the base of the cash flows and of the initial cash."""
-    currencies = set(initial_foreign_cash or {})
+def _foreign_currencies(flows: list[pd.DataFrame], base: str) -> list[str]:
+    """The currencies other than the base of the cash flows."""
+    currencies = set()
     for flow in flows:
         currencies |= set(flow['currency'])
     return sorted(currencies - {base})
@@ -174,7 +173,6 @@ def _build_portfolio(
     curr_base: Currencies,
     initial_cash_balance: float,
     foreign_currencies: list[str],
-    initial_foreign_cash: dict[str, float] | None,
 ) -> PortfolioGeneric:
     """An account replays its trades; otherwise a simulated portfolio rebalanced to targets."""
     tickers = prices_df.columns.to_list()
@@ -184,7 +182,6 @@ def _build_portfolio(
             base_currency=account.currency,
             initial_cash_balance=initial_cash_balance,
             foreign_currencies=foreign_currencies,
-            initial_foreign_cash=initial_foreign_cash,
         )
     return Portfolio(
         tickers=tickers,

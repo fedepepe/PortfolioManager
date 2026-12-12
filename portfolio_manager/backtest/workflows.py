@@ -115,7 +115,7 @@ def backtest_portfolio_account(account: Account) -> PortfolioBacktestData:
 
 def backtest_ledger(account: Account, ledger: AccountLedger) -> PortfolioBacktestData:
     """Backtest of the ledger of an account, in its base currency: every day of the prices from the day before the
-    first trade. The deposits until the first trade are the initial cash. Amounts without a base amount get it at the
+    first trade, from no cash (the deposits before it: on its first day). Amounts without a base amount get it at the
     market rate of their day; amounts in a currency the account keeps no cash in are credited in the base currency, at
     their base amount (see brokers.ledger).
     """
@@ -126,18 +126,14 @@ def backtest_ledger(account: Account, ledger: AccountLedger) -> PortfolioBacktes
     deposits = ledger.cash_of(CashKind.DEPOSIT)
     costs = ledger.cash_of(CashKind.ACCOUNT_COST)
     conversions = ledger.cash_of(CashKind.CONVERSION)
-    initial = deposits.loc[deposits.index <= trades.index[0], :]
-    initial_cash = {c: initial.loc[initial['currency'] == c, 'amount'].sum() for c in initial['currency'].unique()}
-    initial_cash_balance = initial_cash.pop(base, 0.0) if initial_cash else initial['amount'].sum()
 
     ts_start = trades['day'].iloc[0] - pd.tseries.offsets.BDay(1)
     prices_df = ledger.prices.loc[ledger.prices.index >= ts_start, product_ids].ffill()
     fx_rates_df = ledger.fx_rates.loc[ledger.fx_rates.index >= ts_start, :].reindex(prices_df.index).ffill()
-    deposits = deposits.loc[deposits.index >= ts_start, :]
-    # the backtest day of each cash event: its value date; account costs and conversions on the first day on or
-    # after it
+    # the backtest day of each cash event: its value date (deposits before the backtest: its first day); account costs
+    # and conversions on the first day on or after it
     dividends['day'] = [reset_time(ts) for ts in dividends['value_date']]
-    deposits['day'] = [reset_time(ts) for ts in deposits['value_date']]
+    deposits['day'] = [max(reset_time(ts), prices_df.index[0]) for ts in deposits['value_date']]
     costs['day'] = first_day_on_or_after(costs['value_date'], prices_df.index)
     conversions['day'] = first_day_on_or_after(conversions['value_date'], prices_df.index)
     for events in (dividends, deposits):
@@ -156,8 +152,7 @@ def backtest_ledger(account: Account, ledger: AccountLedger) -> PortfolioBacktes
         prices_df=prices_df,
         trades_df=trades,
         curr_base=base,
-        initial_cash_balance=initial_cash_balance,
-        initial_foreign_cash=initial_cash or None,
+        initial_cash_balance=0.0,
         dividends_df=dividends,
         fx_rates_df=fx_rates_df,
         deposits_df=deposits,

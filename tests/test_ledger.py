@@ -70,8 +70,9 @@ def test_backtest_of_a_ledger():
     assert data.dividends[2].sum() == pytest.approx(9.0 + 8.5)
     assert data.account_costs.sum() == pytest.approx(-0.90)  # on the first day
     assert data.account_costs.iloc[0] == pytest.approx(-0.90)
-    # the first deposit is the initial cash, the second one a deposit of the backtest
-    assert data.deposits.sum() == 1000.0
+    # the first deposit (before the backtest) on its first day, from no cash; the second one on its own day
+    assert data.deposits.loc[DAYS[1]] == 5000.0 and data.deposits.loc[DAYS[5]] == 1000.0
+    assert data.deposits.sum() == 6000.0
     cash = 5000.0 - 1000.0 - 180.0 - 2.0 + 1000.0 + 9.0 + 8.5 - 0.90
     assert data.units['Cash'].iloc[-1] == pytest.approx(cash)
     assert data.nav.iloc[-1] == pytest.approx(cash + 10 * 100.0 + 4 * 45.0)

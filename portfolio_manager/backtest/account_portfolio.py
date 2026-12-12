@@ -16,17 +16,10 @@ class AccountPortfolio(PortfolioGeneric):
     result add up to the change of the NAV.
     """
 
-    def __init__(
-        self,
-        *args,
-        foreign_currencies: list[str] | tuple = (),
-        initial_foreign_cash: dict[str, float] | None = None,
-        **kwargs,
-    ):
+    def __init__(self, *args, foreign_currencies: list[str] | tuple = (), **kwargs):
         super().__init__(*args, **kwargs)
-        initial_foreign_cash = initial_foreign_cash or {}
         # every foreign currency the account keeps cash in, from the start (without any: no currency result)
-        self.foreign_cash: dict[str, float] = {c: initial_foreign_cash.get(c, 0.0) for c in foreign_currencies}
+        self.foreign_cash: dict[str, float] = dict.fromkeys(foreign_currencies, 0.0)
         self.rates: dict[str, float] = {}  # rate of each foreign currency on the current day
         self.currency_result = 0.0  # of the current day
 

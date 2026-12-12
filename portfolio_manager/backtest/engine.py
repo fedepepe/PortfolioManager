@@ -304,11 +304,14 @@ def _to_backtest_data(
     yield_total = yield_total_tmp.diff().fillna(yield_total_tmp)
     yield_total.loc['Total', :] = yield_total.sum()
     account_costs = pd.Series(records.account_costs, name=ACCOUNT_COSTS, index=index) if has_account_costs else None
-    if account_costs is not None:  # the instruments' PnLs, the account costs and the deposits add up to the NAV
-        cum_pnl[ACCOUNT_COSTS] = account_costs.cumsum()
+    # the instruments' PnLs, the account costs, the currency result and the deposits add up to the change of the NAV
+    # from the first day: like the instruments' PnLs, the other columns leave out the first day, in its NAV already
+    # (e.g. costs from before the backtest, booked on its first day)
+    if account_costs is not None:
+        cum_pnl[ACCOUNT_COSTS] = _cumulative_from_second_day(account_costs)
     cash_balances = None
-    if has_foreign_cash:  # and the currency result
-        cum_pnl[CURRENCY_RESULT] = np.cumsum(records.currency_result)
+    if has_foreign_cash:
+        cum_pnl[CURRENCY_RESULT] = _cumulative_from_second_day(pd.Series(records.currency_result, index=index))
         cash_balances = pd.DataFrame(records.cash_balances, index=index)
     # the return without the effect of deposits and withdrawals
     cum_twr = cum_time_weighted_return(nav, deposits)
@@ -335,6 +338,13 @@ def _to_backtest_data(
         close_adj=_complete_adjusted_prices(name, prices_df, close_adj_df),
         id_symbol_map=id_symbol_map,
     )
+
+
+def _cumulative_from_second_day(daily: pd.Series) -> pd.Series:
+    """Cumulative sum of daily amounts from the second day (the first day: missing, as in the instruments' PnLs)."""
+    daily = daily.copy()
+    daily.iloc[0] = np.nan
+    return daily.cumsum()
 
 
 def _complete_adjusted_prices(name: str, prices_df: pd.DataFrame, close_adj_df: pd.DataFrame | None):

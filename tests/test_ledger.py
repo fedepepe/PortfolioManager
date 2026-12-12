@@ -75,6 +75,10 @@ def test_backtest_of_a_ledger():
     cash = 5000.0 - 1000.0 - 180.0 - 2.0 + 1000.0 + 9.0 + 8.5 - 0.90
     assert data.units['Cash'].iloc[-1] == pytest.approx(cash)
     assert data.nav.iloc[-1] == pytest.approx(cash + 10 * 100.0 + 4 * 45.0)
+    # the cost of the first day is in its NAV: the PnLs and the deposits add up to the change of the NAV from it
+    assert data.cum_pnl['Account costs'].iloc[-1] == pytest.approx(0.0)
+    total = data.cum_pnl.iloc[-1].sum() + data.deposits.iloc[1:].sum()
+    assert data.nav.iloc[-1] - data.nav.iloc[0] == pytest.approx(total)
     assert data.id_symbol_map == {1: 'CH1', 2: 'US2'}
 
 

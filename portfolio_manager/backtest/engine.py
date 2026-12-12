@@ -14,7 +14,7 @@ from portfolio_manager.config.accounts import Account
 logger = logging.getLogger(__name__)
 
 ACCOUNT_COSTS = 'Account costs'  # column of the cumulative PnL: interest, fees and other costs of no instrument
-# column of the cumulative PnL of an account holding foreign cash: the change of the rates on it and the conversions
+# column of the cumulative PnL of an account holding foreign cash: the change of the rates on it
 CURRENCY_RESULT = 'Currency result'
 
 
@@ -91,7 +91,8 @@ def backtest_portfolio(
     amount_base), the deposits and withdrawals (deposits_df: day, currency, amount, amount_base; left out of the
     performance), the account costs (costs_df: same columns; interest, fees not of an instrument; part of the
     performance, in the cumulative PnL as their own column) and the legs of the currency conversions (conversions_df:
-    same columns). An account keeps its cash in each currency of these flows (initial_foreign_cash: the balances before
+    same columns; amount_base: the market value of each leg, the sum of the legs the cost of the conversion, an account
+    cost). An account keeps its cash in each currency of these flows (initial_foreign_cash: the balances before
     the first day, besides initial_cash_balance in the base currency), valued at the rates of fx_rates_df; its currency
     result (see AccountPortfolio) is a column of the cumulative PnL. Simulated portfolios keep the base currency only.
     """
@@ -138,7 +139,7 @@ def backtest_portfolio(
         if costs_df is not None:
             records.account_costs[t] = _book_cash(portfolio, date, costs_df)
         if conversions_df is not None:
-            _book_cash(portfolio, date, conversions_df, counted=False)
+            records.account_costs[t] += _book_cash(portfolio, date, conversions_df)
         if foreign:
             records.currency_result[t] = portfolio.currency_result
             records.cash_balances.append(portfolio.cash_balances())
@@ -154,7 +155,7 @@ def backtest_portfolio(
         fx_rates_df,
         close_adj_df,
         id_symbol_map,
-        has_account_costs=costs_df is not None,
+        has_account_costs=costs_df is not None or conversions_df is not None,
         has_foreign_cash=bool(foreign),
     )
 
@@ -255,19 +256,18 @@ def _add_dividends(
     return dividends
 
 
-def _book_cash(
-    portfolio: PortfolioGeneric, date: pd.Timestamp, cash_flows: pd.DataFrame, counted: bool = True
-) -> float:
+def _book_cash(portfolio: PortfolioGeneric, date: pd.Timestamp, cash_flows: pd.DataFrame) -> float:
     """Adds the cash flows of the date (day, currency, amount, amount_base; negative: out of the account) to the cash
-    of their currency; returns the total of their base amounts. counted: their base amounts are counted in the results
-    (deposits, account costs; not the legs of a conversion: their whole value is a currency result).
+    of their currency; returns the total of their base amounts (counted in the results: deposits, account costs, the
+    costs of the conversions).
     """
+
     day = cash_flows.loc[cash_flows['day'] == date, :]
     for currency in day['currency'].unique():
         in_currency = day.loc[day['currency'] == currency, :]
         amount = in_currency['amount'].sum()
         if amount:
-            portfolio.book(currency, amount, in_currency['amount_base'].sum() if counted else 0.0)
+            portfolio.book(currency, amount, in_currency['amount_base'].sum())
     return float(day['amount_base'].sum())
 
 

@@ -206,7 +206,7 @@ tasks.py                   command-line maintenance tasks
 portfolio_manager/
 ├── config/                accounts, account settings, paths and constants
 ├── brokers/               broker accounts translated into a common ledger; degiro/: Degiro API (connection,
-│                          products, transactions, price charts, dividend conversions)
+│                          products, transactions, price charts, currency conversions)
 ├── market_data/           Yahoo Finance
 ├── storage/               database (models, queries, schema upgrades), Parquet tables and Excel files
 ├── backtest/              portfolio model, backtest engine, account/benchmark/allocation workflows

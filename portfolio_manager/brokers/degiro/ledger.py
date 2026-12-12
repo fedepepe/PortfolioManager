@@ -8,10 +8,10 @@ import pandas as pd
 
 from portfolio_manager.backtest.adjusted_prices import get_portfolio_adj_prices
 from portfolio_manager.brokers.degiro.charts import load_fx_rates, load_portfolio_charts
-from portfolio_manager.brokers.degiro.dividend_fx import dividend_conversions, realized_rates
+from portfolio_manager.brokers.degiro.conversions import cash_conversions
 from portfolio_manager.brokers.degiro.products import adjust_prod_column_labels, load_portfolio_products
 from portfolio_manager.brokers.degiro.transactions import TxHistFields, load_account_movements, load_tx_history
-from portfolio_manager.brokers.ledger import CASH_COLUMNS, TRADE_COLUMNS, AccountLedger, CashKind, market_rates
+from portfolio_manager.brokers.ledger import CASH_COLUMNS, TRADE_COLUMNS, AccountLedger, CashKind
 from portfolio_manager.config.accounts import Account
 from portfolio_manager.utils.dates import reset_time
 
@@ -21,6 +21,7 @@ logger = logging.getLogger(__name__)
 DIVIDEND_PATTERN = 'Dividendo|Cedola'  # dividends, coupons (and their taxes)
 FX_PATTERN = 'Credito FX|Prelievo FX'  # currency conversions of the cash account
 DEPOSIT_PATTERN = 'Deposito|Prelievo'  # deposits and withdrawals
+TRADE_PATTERN = r'^(?:Acquisto|Vendita) \d'  # a trade's line: its quantity (not 'Acquisto Cedola': accrued interest)
 SPLIT_PATTERN = 'FRAZIONAMENTO'  # split adjustment: one movement out (old units), one in (new units)
 PRODUCT_CHANGE_PATTERN = 'CAMBIO'  # product change: a sale of the old product and a purchase of the new one
 # account costs: interest on cash (paid or received), exchange connection fees, Degiro's former money-market fund (its
@@ -29,7 +30,7 @@ ACCOUNT_COST_PATTERN = r'Flatex Interest$|^Interesse|Costi di connessione|Fondo 
 # lines of the statement accounted for elsewhere or not changing the wealth: the trades and their costs (in the
 # transactions), the transfers between Degiro and the flatex cash account, flatex interest of zero
 ELSEWHERE_PATTERN = (
-    r'^(?:Acquisto|Vendita) |costi di transazione|Cash Sweep|Transfer (?:to|from) your Cash Account'
+    rf'{TRADE_PATTERN}|costi di transazione|Cash Sweep|Transfer (?:to|from) your Cash Account'
     r'|Trasferisci (?:sul|dal) tuo conto|Flatex Interest Income|Processed Flatex Withdrawal'
 )
 
@@ -41,10 +42,16 @@ def degiro_ledger(account: Account) -> AccountLedger:
     movements_df = load_account_movements(account=account)
     warn_unknown_movements(account, movements_df)
     dividends_df = movements_df.loc[movements_df['description'].str.contains(DIVIDEND_PATTERN), :].copy()
-    # the currency conversions: those of the trades are in the trades already (base currency); those of the foreign
-    # dividends give the rate they were credited at
+    # the currency conversions: those of the trades are in the trades already (they settle in the base currency), but
+    # for Degiro's rounding (the trade's foreign line and the conversion's foreign leg); the others (a foreign dividend
+    # sold, euros bought for a fee) move cash between the currencies
     fx_lines = movements_df.loc[movements_df['description'].str.contains(FX_PATTERN), :]
-    conversions = dividend_conversions(fx_lines, tx_hist_df, account.currency)
+    conversions_df, trade_fx_df = cash_conversions(fx_lines, tx_hist_df, account.currency)
+    trade_lines = movements_df['description'].str.contains(TRADE_PATTERN) & (
+        movements_df['currency'] != account.currency
+    )
+    roundings_df = trade_roundings(pd.concat([trade_fx_df, movements_df.loc[trade_lines, :]]))
+    conversions_df = pd.concat([conversions_df, roundings_df])
     movements_df = movements_df.loc[~movements_df['description'].str.contains(FX_PATTERN), :]
     deposits_df = movements_df.loc[movements_df['description'].str.contains(DEPOSIT_PATTERN), :].copy()
     costs_df = movements_df.loc[movements_df['description'].str.contains(ACCOUNT_COST_PATTERN), :]
@@ -53,7 +60,7 @@ def degiro_ledger(account: Account) -> AccountLedger:
     products_df = adjust_prod_column_labels(load_portfolio_products(account=account))
     products_df['symbol'] = products_df['symbol'].fillna(products_df['name'])
     currencies = set(products_df['currency'].to_list() + dividends_df['currency'].to_list())
-    currencies = sorted(currencies | set(costs_df['currency'].to_list()))
+    currencies = sorted(currencies | set(costs_df['currency'].to_list()) | set(conversions_df['currency'].to_list()))
     fx_rates = load_fx_rates(
         curr_foreign_lst=[c for c in currencies if c != account.currency], account=account, index=prices.index
     )
@@ -68,14 +75,12 @@ def degiro_ledger(account: Account) -> AccountLedger:
         dividends_df[TxHistFields.product_id] = dividends_df[TxHistFields.product_id].replace(id_old, id_new)
     adjust_tx_for_splits(tx_hist_df, split_multipliers(movements_df))
 
-    dividends_df['amount_base'] = _dividends_in_base_currency(
-        dividends_df, conversions, fx_rates.reindex(prices.index).ffill(), account.currency
-    )
     cash = pd.concat(
         [
             _cash_events(dividends_df, CashKind.DIVIDEND),
             _cash_events(deposits_df, CashKind.DEPOSIT),
             _cash_events(costs_df, CashKind.ACCOUNT_COST),
+            _cash_events(conversions_df, CashKind.CONVERSION),
         ]
     )
     return AccountLedger(
@@ -86,9 +91,9 @@ def degiro_ledger(account: Account) -> AccountLedger:
         fx_rates=fx_rates,
         # adjusted closing prices from Yahoo Finance (or the database when offline), labelled by product id
         adjusted_prices=get_portfolio_adj_prices(account=account).prices,
-        # Degiro converts the foreign amounts into the base currency (the trades at once, the dividends in a day or
-        # two: at the rate the dividend conversions give)
-        cash_currencies=[account.currency],
+        # the cash of every currency of the statement: a foreign dividend stays in its currency until Degiro converts
+        # it (the trades settle in the base currency)
+        cash_currencies=None,
     )
 
 
@@ -122,6 +127,18 @@ def _trades(tx_hist_df: pd.DataFrame, base_currency: str) -> pd.DataFrame:
     return trades[TRADE_COLUMNS]
 
 
+def trade_roundings(lines: pd.DataFrame) -> pd.DataFrame:
+    """The foreign lines of the trades and of their conversions (by time: value_date, currency, change), netted by
+    time and currency: what is left is Degiro's rounding (e.g. a trade of 3297.005 USD: -3297.00 for the trade, +3297.01
+    from the conversion), as statement lines.
+    """
+    net = lines.groupby([lines.index, 'currency']).agg(value_date=('value_date', 'first'), change=('change', 'sum'))
+    net['change'] = net['change'].round(2)
+    net = net.loc[net['change'] != 0, :].reset_index(level='currency')
+    net['product_id'] = np.nan
+    return net
+
+
 def _cash_events(lines: pd.DataFrame, kind: CashKind) -> pd.DataFrame:
     # statement lines as ledger cash events (same index: the booking time)
     events = pd.DataFrame(
@@ -131,24 +148,11 @@ def _cash_events(lines: pd.DataFrame, kind: CashKind) -> pd.DataFrame:
             'instrument': lines['product_id'] if kind == CashKind.DIVIDEND else np.nan,
             'currency': lines['currency'],
             'amount': lines['change'],
-            'amount_base': lines['amount_base'] if 'amount_base' in lines else np.nan,
+            'amount_base': np.nan,  # at the market rate of its day
         },
         index=lines.index,
     )
     return events[CASH_COLUMNS]
-
-
-def _dividends_in_base_currency(
-    dividends_df: pd.DataFrame, conversions: pd.DataFrame, fx_rates: pd.DataFrame, base_currency: str
-) -> np.ndarray:
-    """Dividends in the base currency: at the rate of the conversions that took them (dividend_fx), at the market rate
-    of their value date without one (or not converted yet). fx_rates: on the days of the prices, filled forward.
-    """
-    days = pd.Series([reset_time(ts) for ts in dividends_df['value_date']], index=dividends_df.index)
-    assert all(d in fx_rates.index for d in days)
-    market = market_rates(days, dividends_df['currency'], fx_rates, base_currency)
-    rates = realized_rates(dividends_df, conversions, market).to_numpy() if not conversions.empty else market
-    return dividends_df['change'].to_numpy() * rates
 
 
 def split_multipliers(movements_df: pd.DataFrame) -> pd.DataFrame:

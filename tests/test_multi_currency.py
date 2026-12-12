@@ -74,16 +74,17 @@ def test_foreign_cash_kept_and_valued_at_the_rates_of_the_day():
     assert data.dividends[2].sum() == pytest.approx(9.0)  # 10 USD at 0.90
 
 
-def test_currency_result_of_the_conversions_and_the_rates():
+def test_conversion_cost_and_currency_result():
     data = backtest_ledger(ACCOUNT, usd_account_ledger())
+    # the conversion: 1100 dollars worth 990 CHF at the market for 1000 CHF paid, a cost of the account
+    assert data.account_costs.loc[DAYS[2]] == pytest.approx(1100.0 * 0.90 - 1000.0)
+    assert data.account_costs.drop(DAYS[2]).abs().max() == pytest.approx(0.0)
+    # the currency result: the rise of the dollar on the dollars held the day before, only
     daily = data.cum_pnl[CURRENCY_RESULT].diff().fillna(data.cum_pnl[CURRENCY_RESULT])
-    # the conversion: 1100 dollars worth 990 CHF for 1000 CHF paid
-    assert daily.loc[DAYS[2]] == pytest.approx(1100.0 * 0.90 - 1000.0)
-    # the rise of the dollar on the dollars held the day before
     assert daily.loc[DAYS[5]] == pytest.approx(209.0 * (1.00 - 0.90))
-    assert daily.drop([DAYS[2], DAYS[5]]).abs().max() == pytest.approx(0.0, abs=1e-9)
-    # the instruments' PnLs (the stock's includes the rise of the dollar), the currency result and the deposits add up
-    # to the change of the NAV
+    assert daily.drop(DAYS[5]).abs().max() == pytest.approx(0.0, abs=1e-9)
+    # the instruments' PnLs (the stock's includes the rise of the dollar), the account costs, the currency result and
+    # the deposits add up to the change of the NAV
     total = data.cum_pnl.iloc[-1].sum() + data.deposits.iloc[1:].sum()
     assert data.nav.iloc[-1] - data.nav.iloc[0] == pytest.approx(total)
     assert data.cum_pnl[2].iloc[-1] == pytest.approx(20 * 50.0 * 1.00 - 900.0 - 0.90 + 9.0)

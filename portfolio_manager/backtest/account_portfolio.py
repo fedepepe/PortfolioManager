@@ -12,8 +12,8 @@ class AccountPortfolio(PortfolioGeneric):
 
     The currency result of a day: the change of the rates on the foreign balances of the day before, plus, for each
     cash flow booked, its value at the rate of the day less the base amount counted for it elsewhere (in the PnL of an
-    instrument, the account costs or the deposits; conversions: nothing). With it, the PnLs, the account costs, the
-    deposits and the currency result add up to the change of the NAV.
+    instrument, the account costs or the deposits). With it, the PnLs, the account costs, the deposits and the currency
+    result add up to the change of the NAV.
     """
 
     def __init__(

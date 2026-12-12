@@ -10,7 +10,8 @@ A broker adapter (brokers.base) reads its own records (statements, transactions,
 - cash events, by booking time: kind (CashKind), value_date, instrument (dividends: the instrument paying it; others:
   missing), currency, amount (in that currency; out of the account: negative) and amount_base: the amount in the base
   currency when the broker's records fix it (e.g. the rate a dividend was converted at), missing otherwise. A currency
-  conversion is two events, one per currency (the currency sold: negative).
+  conversion is two events, one per currency (the currency sold: negative), each with amount_base its value at the
+  market rate (missing: of its day): the sum of the two is the cost of the conversion, an account cost.
 - cash_currencies: the currencies the account keeps cash in (None: every currency of its trades and cash events).
   Amounts in another currency are credited in the base currency on arrival, at their amount_base (e.g. Degiro
   converting a foreign dividend automatically). Missing base amounts are converted at the market rate of their day.
@@ -34,7 +35,7 @@ class CashKind(str, Enum):
     DIVIDEND = 'dividend'  # dividends, coupons and their withholding taxes (of an instrument)
     DEPOSIT = 'deposit'  # deposits and withdrawals (in the base currency): left out of the performance
     ACCOUNT_COST = 'account cost'  # interest on cash, fees of no instrument: part of the performance
-    CONVERSION = 'conversion'  # one leg of a currency conversion: its rate against the market's is a currency result
+    CONVERSION = 'conversion'  # one leg of a currency conversion: its rate against the market's is an account cost
 
 
 TRADE_COLUMNS = ['day', 'instrument', 'units', 'currency', 'amount', 'fees', 'amount_base', 'fees_base']

@@ -134,12 +134,13 @@ def backtest_ledger(account: Account, ledger: AccountLedger) -> PortfolioBacktes
     prices_df = ledger.prices.loc[ledger.prices.index >= ts_start, product_ids].ffill()
     fx_rates_df = ledger.fx_rates.loc[ledger.fx_rates.index >= ts_start, :].reindex(prices_df.index).ffill()
     deposits = deposits.loc[deposits.index >= ts_start, :]
-    # the backtest day of each cash event: its value date; account costs on the first day on or after it
+    # the backtest day of each cash event: its value date; account costs and conversions on the first day on or
+    # after it
     dividends['day'] = [reset_time(ts) for ts in dividends['value_date']]
     deposits['day'] = [reset_time(ts) for ts in deposits['value_date']]
-    conversions['day'] = [reset_time(ts) for ts in conversions['value_date']]
     costs['day'] = first_day_on_or_after(costs['value_date'], prices_df.index)
-    for events in (dividends, deposits, conversions):
+    conversions['day'] = first_day_on_or_after(conversions['value_date'], prices_df.index)
+    for events in (dividends, deposits):
         assert all(d in prices_df.index for d in events['day'])
     for events in (dividends, deposits, costs, conversions):
         fill_amount_base(events, fx_rates_df, base)

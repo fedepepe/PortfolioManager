@@ -114,10 +114,11 @@ def backtest_portfolio_account(account: Account) -> PortfolioBacktestData:
 
 
 def backtest_ledger(account: Account, ledger: AccountLedger) -> PortfolioBacktestData:
-    """Backtest of the ledger of an account, in its base currency: every day of the prices from the day before the
-    first trade, from no cash (the deposits before it: on its first day). Amounts without a base amount get it at the
-    market rate of their day; amounts in a currency the account keeps no cash in are credited in the base currency, at
-    their base amount (see brokers.ledger).
+    """Backtest of the ledger of an account, in its base currency: every day of the prices from two days before the
+    first trade, from no cash. Its first day holds the deposits before the first trade only (the NAV starts from them),
+    the second one the other cash events before it (e.g. interest), counted in the cumulative PnL. Amounts without a
+    base amount get it at the market rate of their day; amounts in a currency the account keeps no cash in are credited
+    in the base currency, at their base amount (see brokers.ledger).
     """
     base = account.currency
     trades = ledger.trades.copy()
@@ -128,16 +129,16 @@ def backtest_ledger(account: Account, ledger: AccountLedger) -> PortfolioBacktes
     interest = ledger.cash_of(CashKind.INTEREST)
     conversions = ledger.cash_of(CashKind.CONVERSION)
 
-    ts_start = trades['day'].iloc[0] - pd.tseries.offsets.BDay(1)
+    first_trade = ledger.prices.index.searchsorted(trades['day'].iloc[0])
+    ts_start = ledger.prices.index[max(first_trade - 2, 0)]
     prices_df = ledger.prices.loc[ledger.prices.index >= ts_start, product_ids].ffill()
     fx_rates_df = ledger.fx_rates.loc[ledger.fx_rates.index >= ts_start, :].reindex(prices_df.index).ffill()
     # the backtest day of each cash event: its value date (deposits before the backtest: its first day); account costs,
-    # interest and conversions on the first day on or after it
+    # interest and conversions on the first day on or after it, from the second one
     dividends['day'] = [reset_time(ts) for ts in dividends['value_date']]
     deposits['day'] = [max(reset_time(ts), prices_df.index[0]) for ts in deposits['value_date']]
-    costs['day'] = first_day_on_or_after(costs['value_date'], prices_df.index)
-    interest['day'] = first_day_on_or_after(interest['value_date'], prices_df.index)
-    conversions['day'] = first_day_on_or_after(conversions['value_date'], prices_df.index)
+    for events in (costs, interest, conversions):
+        events['day'] = first_day_on_or_after(events['value_date'], prices_df.index[1:])
     for events in (dividends, deposits):
         assert all(d in prices_df.index for d in events['day'])
     for events in (dividends, deposits, costs, interest, conversions):

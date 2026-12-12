@@ -66,9 +66,9 @@ def test_foreign_cash_kept_and_valued_at_the_rates_of_the_day():
     data = backtest_ledger(ACCOUNT, usd_account_ledger())
     # 100 + 1100 - 1000 - 1 + 10 dollars; the CHF: 5000 - 1000
     assert data.cash_balances.iloc[-1].to_dict() == pytest.approx({'CHF': 4000.0, 'USD': 209.0})
-    assert data.nav.index[0] == DAYS[1]  # the day before the first trade
+    assert data.nav.index[0] == DAYS[0]  # two days before the first trade
     assert data.cash_balances.loc[DAYS[1], 'USD'] == 100.0  # the dollars deposited before the backtest
-    assert data.deposits.loc[DAYS[1]] == pytest.approx(5000.0 + 100.0 * 0.90)  # on its first day, in CHF
+    assert data.deposits.loc[DAYS[0]] == pytest.approx(5000.0 + 100.0 * 0.90)  # on its first day, in CHF
     assert data.units['Cash'].iloc[-1] == pytest.approx(4000.0 + 209.0 * 1.00)  # all the cash, in CHF
     assert data.units['Cash'].loc[DAYS[2]] == pytest.approx(4000.0 + 199.0 * 0.90)  # the day before the dividend
     assert data.nav.iloc[-1] == pytest.approx(4000.0 + 209.0 + 20 * 50.0 * 1.00)

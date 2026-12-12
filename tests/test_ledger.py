@@ -63,21 +63,23 @@ def ledger(cash_currencies: list[str] | None = ('CHF',)) -> AccountLedger:
 
 def test_backtest_of_a_ledger():
     data = backtest_ledger(ACCOUNT, ledger())
-    assert data.nav.index[0] == DAYS[1]  # from the day before the first trade
+    assert data.nav.index[0] == DAYS[0]  # from two days before the first trade
     assert data.units[1].iloc[-1] == 10.0 and data.units[2].iloc[-1] == 4.0
     assert data.prices[2].iloc[-1] == pytest.approx(45.0)  # in the base currency
     # a dividend without an amount in the base currency at the market rate, one with it at its own
     assert data.dividends[2].sum() == pytest.approx(9.0 + 8.5)
-    assert data.account_costs.sum() == pytest.approx(-0.90)  # on the first day
-    assert data.account_costs.iloc[0] == pytest.approx(-0.90)
-    # the first deposit (before the backtest) on its first day, from no cash; the second one on its own day
-    assert data.deposits.loc[DAYS[1]] == 5000.0 and data.deposits.loc[DAYS[5]] == 1000.0
+    # the cost before the backtest on its second day: the first one holds the deposit before the first trade only, the
+    # NAV starts from it
+    assert data.account_costs.sum() == pytest.approx(-0.90)
+    assert data.account_costs.loc[DAYS[1]] == pytest.approx(-0.90)
+    assert data.nav.iloc[0] == 5000.0
+    assert data.deposits.loc[DAYS[0]] == 5000.0 and data.deposits.loc[DAYS[5]] == 1000.0
     assert data.deposits.sum() == 6000.0
     cash = 5000.0 - 1000.0 - 180.0 - 2.0 + 1000.0 + 9.0 + 8.5 - 0.90
     assert data.units['Cash'].iloc[-1] == pytest.approx(cash)
     assert data.nav.iloc[-1] == pytest.approx(cash + 10 * 100.0 + 4 * 45.0)
-    # the cost of the first day is in its NAV: the PnLs and the deposits add up to the change of the NAV from it
-    assert data.cum_pnl['Account costs'].iloc[-1] == pytest.approx(0.0)
+    # the cost is in the cumulative PnL: the PnLs and the deposits add up to the change of the NAV from the first day
+    assert data.cum_pnl['Account costs'].iloc[-1] == pytest.approx(-0.90)
     total = data.cum_pnl.iloc[-1].sum() + data.deposits.iloc[1:].sum()
     assert data.nav.iloc[-1] - data.nav.iloc[0] == pytest.approx(total)
     assert data.id_symbol_map == {1: 'CH1', 2: 'US2'}

@@ -107,3 +107,50 @@ def test_simulated_portfolio_keeps_its_base_currency_only():
         backtest_portfolio(
             name='simulated', prices_df=pd.DataFrame({'A': 1.0}, index=DAYS), target_exp=[0.5], deposits_df=deposits
         )
+
+
+def test_rate_moves_on_the_dividends_cash():
+    # the 10 dollars of the dividend, kept with 199 other dollars: the rise of the dollar on them is its own
+    data = backtest_ledger(ACCOUNT, usd_account_ledger())
+    assert data.dividend_currency_effects[2].sum() == pytest.approx(10.0 * (1.00 - 0.90))
+    basis = 1000.0 * 0.90 + 1.0 * 0.90  # the 20 shares and their fee, at the market rate of the day
+    assert data.yield_dividends.loc['2024', 2].iloc[0] == pytest.approx((9.0 + 1.0) / basis)
+
+
+def test_dividend_sold_for_the_base_currency():
+    # 100 dollars of dividends at 0.90; the dollar rises to 1.00; sold for 99 CHF (1 CHF less than the market)
+    ledger = usd_account_ledger()
+    ledger.trades.loc[:, ['currency', 'amount', 'fees', 'amount_base', 'fees_base']] = ['CHF', -900.0, 0.0, -900.0, 0.0]
+    ledger.cash = pd.DataFrame(
+        [
+            event(DAYS[0] + pd.Timedelta(hours=9), CashKind.DEPOSIT, 'CHF', 1000.0),
+            event(DAYS[3] + pd.Timedelta(hours=6), CashKind.DIVIDEND, 'USD', 100.0, instrument=2),
+            event(DAYS[6] + pd.Timedelta(hours=5), CashKind.CONVERSION, 'USD', -100.0),
+            event(DAYS[6] + pd.Timedelta(hours=5), CashKind.CONVERSION, 'CHF', 99.0),
+        ]
+    ).set_index('booked')[CASH_COLUMNS]
+    data = backtest_ledger(ACCOUNT, ledger)
+    assert data.dividends[2].sum() == pytest.approx(90.0)  # at the market rate of its day
+    assert data.account_costs.sum() == pytest.approx(-1.0)  # the conversion
+    assert data.cum_pnl[CURRENCY_RESULT].iloc[-1] == pytest.approx(10.0)  # the rise of the dollar
+    # both are the dividend's: with them, the 99 CHF received
+    assert data.dividend_currency_effects[2].sum() == pytest.approx(10.0 - 1.0)
+    assert data.yield_dividends.loc['2024', 2].iloc[0] == pytest.approx(99.0 / 900.0)
+    assert data.cash_balances.iloc[-1].to_dict() == pytest.approx({'CHF': 1000.0 - 900.0 + 99.0, 'USD': 0.0})
+
+
+def test_balances_emptied_are_zero():
+    # amounts in cents leave a residue in binary floating point (0.1 + 0.2 - 0.3 is 5.55e-17): an emptied balance is 0
+    ledger = usd_account_ledger()
+    ledger.cash = pd.DataFrame(
+        [
+            event(DAYS[0] + pd.Timedelta(hours=9), CashKind.DEPOSIT, 'CHF', 5000.0),
+            *(event(DAYS[3] + pd.Timedelta(hours=6), CashKind.DIVIDEND, 'USD', a, instrument=2) for a in (0.1, 0.2)),
+            event(DAYS[4] + pd.Timedelta(hours=5), CashKind.CONVERSION, 'USD', -0.3),
+            event(DAYS[4] + pd.Timedelta(hours=5), CashKind.CONVERSION, 'CHF', 0.27),
+            event(DAYS[2] + pd.Timedelta(hours=12), CashKind.CONVERSION, 'CHF', -1000.0),
+            event(DAYS[2] + pd.Timedelta(hours=12), CashKind.CONVERSION, 'USD', 1001.0),
+        ]
+    ).set_index('booked')[CASH_COLUMNS]
+    data = backtest_ledger(ACCOUNT, ledger)
+    assert data.cash_balances.loc[DAYS[4] :, 'USD'].eq(0.0).all()  # 1001 - 1000 - 1 (the trade), then 0.1 + 0.2 - 0.3

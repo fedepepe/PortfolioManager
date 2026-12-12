@@ -46,6 +46,7 @@ class _DailyRecords:
     deposits: np.ndarray
     account_costs: np.ndarray
     currency_result: np.ndarray
+    dividend_fx: np.ndarray  # currency effects on the cash of each instrument's dividends
     cash_balances: list  # balance of each currency (dict) per day, with foreign cash
 
     @classmethod
@@ -62,6 +63,7 @@ class _DailyRecords:
             deposits=np.zeros(n_days),
             account_costs=np.zeros(n_days),
             currency_result=np.zeros(n_days),
+            dividend_fx=np.zeros_like(prices_df),
             cash_balances=[],
         )
 
@@ -90,10 +92,13 @@ def backtest_portfolio(
     amount_base), the deposits and withdrawals (deposits_df: day, currency, amount, amount_base; left out of the
     performance), the account costs (costs_df: same columns; interest, fees not of an instrument; part of the
     performance, in the cumulative PnL as their own column) and the legs of the currency conversions (conversions_df:
-    same columns; amount_base: the market value of each leg, the sum of the legs the cost of the conversion, an account
-    cost). An account keeps its cash in each currency of these flows (initial_cash_balance: in the base currency),
-    valued at the rates of fx_rates_df; its currency result (see AccountPortfolio) is a column of the cumulative PnL.
-    Simulated portfolios keep the base currency only.
+    same columns, by booking time: the legs of a conversion share it; amount_base: the market value of each leg, the sum
+    of the legs the cost of the conversion, an account cost). An account keeps its cash in each currency of these flows
+    (initial_cash_balance: in the base currency), valued at the rates of fx_rates_df; its currency result (see
+    AccountPortfolio) is a column of the cumulative PnL. Simulated portfolios keep the base currency only.
+
+    The yields of each instrument and year are on the average cost of its units held: the dividends (yield_dividends)
+    and the whole PnL (yield_total), both with the currency effects on the cash of the instrument's dividends.
     """
     if name is None and account is None:
         raise AttributeError
@@ -138,9 +143,10 @@ def backtest_portfolio(
         if costs_df is not None:
             records.account_costs[t] = _book_cash(portfolio, date, costs_df)
         if conversions_df is not None:
-            records.account_costs[t] += _book_cash(portfolio, date, conversions_df)
+            records.account_costs[t] += _book_conversions(portfolio, date, conversions_df)
         if foreign:
             records.currency_result[t] = portfolio.currency_result
+            records.dividend_fx[t, :] = portfolio.dividend_fx
             records.cash_balances.append(portfolio.cash_balances())
         records.units[t, :] = portfolio.current_units
         records.cash_balance[t] = portfolio.get_current_cash_balance()
@@ -245,11 +251,11 @@ def _add_dividends(
     div_day = dividends_df.loc[dividends_df['day'] == date, :]
     if div_day.empty:
         return dividends
-    for currency in div_day['currency'].unique():
-        in_currency = div_day.loc[div_day['currency'] == currency, :]
-        portfolio.book(currency, in_currency['amount'].sum(), in_currency['amount_base'].sum())
-    for instrument, amount in zip(div_day['instrument'], div_day['amount_base'], strict=True):
-        dividends[tickers.index(instrument)] += amount
+    for instrument, currency, amount, amount_base in zip(
+        *(div_day[c] for c in ['instrument', 'currency', 'amount', 'amount_base']), strict=True
+    ):
+        portfolio.book(currency, amount, amount_base, instrument=instrument)
+        dividends[tickers.index(instrument)] += amount_base
     return dividends
 
 
@@ -258,7 +264,6 @@ def _book_cash(portfolio: PortfolioGeneric, date: pd.Timestamp, cash_flows: pd.D
     of their currency; returns the total of their base amounts (counted in the results: deposits, account costs, the
     costs of the conversions).
     """
-
     day = cash_flows.loc[cash_flows['day'] == date, :]
     for currency in day['currency'].unique():
         in_currency = day.loc[day['currency'] == currency, :]
@@ -266,6 +271,41 @@ def _book_cash(portfolio: PortfolioGeneric, date: pd.Timestamp, cash_flows: pd.D
         if amount:
             portfolio.book(currency, amount, in_currency['amount_base'].sum())
     return float(day['amount_base'].sum())
+
+
+def _book_conversions(portfolio: AccountPortfolio, date: pd.Timestamp, conversions: pd.DataFrame) -> float:
+    """Books the legs of the currency conversions of the date (by booking time, shared by the legs of a conversion);
+    returns their costs (the sum of the legs' base amounts). The cost of a conversion selling the cash of dividends is
+    a currency effect on them, in proportion.
+    """
+    day = conversions.loc[conversions['day'] == date, :]
+    for _, legs in day.groupby(level=0, sort=False):
+        spent, sold = np.zeros(len(portfolio.tickers)), 0.0
+        for currency, amount, amount_base in zip(legs['currency'], legs['amount'], legs['amount_base'], strict=True):
+            if amount:
+                spent += portfolio.book(currency, amount, amount_base)
+                if currency != portfolio.currency_base and amount < 0:
+                    sold -= amount
+        if sold:
+            portfolio.dividend_fx += legs['amount_base'].sum() * spent / sold
+    return float(day['amount_base'].sum())
+
+
+def _cost_basis(units: pd.DataFrame, flows: pd.DataFrame) -> pd.DataFrame:
+    """Average cost of the units of each instrument held at the end of each day: a purchase adds its cost (flows:
+    negative, with its fees), a sale takes away the cost of the units sold (in proportion); none when none held.
+    """
+    held, paid = units.to_numpy(), -flows.to_numpy()
+    basis = np.zeros_like(held)
+    cost, before = np.zeros(held.shape[1]), np.zeros(held.shape[1])
+    for t in range(len(held)):
+        change = held[t] - before
+        cost = np.where(change > 1e-9, cost + paid[t], cost)
+        kept = np.divide(held[t], before, out=np.zeros_like(cost), where=before > 1e-9)
+        cost = np.where(change < -1e-9, cost * kept, cost)
+        cost = np.where(held[t] > 1e-9, cost, 0.0)
+        basis[t], before = cost, held[t]
+    return pd.DataFrame(basis, index=units.index, columns=units.columns)
 
 
 def _to_backtest_data(
@@ -292,13 +332,21 @@ def _to_backtest_data(
     dividends = daily_frame(records.dividends)
     deposits = pd.Series(records.deposits, name='Deposits', index=index)
 
-    # amount invested in each instrument (trades and costs while held), for the yields
-    amounts_invested = -(txn_values + txn_costs).where(units > 0).cumsum().shift(1)
-    amounts_invested = amounts_invested.replace(0, np.nan).bfill(limit=1).ffill(limit=1)
-    yield_dividends = dividends.div(amounts_invested).resample('Y').sum()
-    cum_pnl = prices_df.mul(units).diff().add(dividends).add(txn_values).add(txn_costs).cumsum()
-    yield_total_tmp = cum_pnl.resample('Y').last().div(amounts_invested.resample('Y').mean())
-    yield_total = yield_total_tmp.diff().fillna(yield_total_tmp)
+    daily_pnl = prices_df.mul(units).diff().add(dividends).add(txn_values).add(txn_costs)
+    cum_pnl = daily_pnl.cumsum()
+    # the yields of each year, on the average cost of the units held (the day before; none: not held); the dividends
+    # and the PnLs with the currency effects on the dividends' cash
+    dividend_fx = daily_frame(records.dividend_fx) if has_foreign_cash else None
+    if dividend_fx is not None:
+        dividends_net, daily_pnl = dividends + dividend_fx, daily_pnl + dividend_fx
+    else:
+        dividends_net = dividends
+    basis = _cost_basis(units, txn_values + txn_costs)
+    basis_held = basis.shift(1).where(lambda b: b > 0)
+    # a dividend on the day of the first purchase: on its cost; after the sale of all the units: on their last cost
+    basis_dividends = basis_held.fillna(basis.where(basis > 0)).ffill()
+    yield_dividends = dividends_net.div(basis_dividends).resample('Y').sum()
+    yield_total = daily_pnl.resample('Y').sum().div(basis_held.resample('Y').mean())
     yield_total.loc['Total', :] = yield_total.sum()
     account_costs = pd.Series(records.account_costs, name=ACCOUNT_COSTS, index=index) if has_account_costs else None
     # the instruments' PnLs, the account costs, the currency result and the deposits add up to the change of the NAV
@@ -331,6 +379,7 @@ def _to_backtest_data(
         deposits=deposits,
         account_costs=account_costs,
         cash_balances=cash_balances,
+        dividend_currency_effects=dividend_fx.resample('M').sum() if dividend_fx is not None else None,
         cum_time_weighted_return=cum_twr,
         close_adj=_complete_adjusted_prices(name, prices_df, close_adj_df),
         id_symbol_map=id_symbol_map,

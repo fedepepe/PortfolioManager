@@ -14,6 +14,7 @@ from portfolio_manager.brokers.ibkr.flex import (
     split_period,
     statement_info,
 )
+from portfolio_manager.brokers.ibkr.ledger import ibkr_ledger
 from portfolio_manager.brokers.ledger import AccountLedger
 from portfolio_manager.config.accounts import Account, attach_default_benchmark
 from portfolio_manager.storage.queries import (
@@ -88,5 +89,5 @@ class IbkrAdapter:
         return account
 
     def ledger(self, account: Account) -> AccountLedger:
-        """Not available yet: the reports are translated into a ledger in the next step."""
-        raise NotImplementedError('The ledger of IBKR accounts is not available yet: only the reports are downloaded')
+        """The saved reports as a ledger (see brokers.ibkr.ledger)."""
+        return ibkr_ledger(account)

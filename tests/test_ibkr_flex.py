@@ -198,12 +198,6 @@ def test_a_changed_base_currency_is_refused(ibkr_account):
         IbkrAdapter().update(Account(account.name, Brokers.IBKR, account.credentials_file, currency='EUR'))
 
 
-def test_the_ledger_is_not_available_yet(ibkr_account):
-    account, _ = ibkr_account
-    with pytest.raises(NotImplementedError):
-        IbkrAdapter().ledger(account)
-
-
 def test_the_accounts_page_asks_for_the_flex_token_and_query(ibkr_account):
     from portfolio_manager.dashboard.accounts_page import credentials_instructions
 

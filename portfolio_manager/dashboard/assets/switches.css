@@ -1,0 +1,20 @@
+/* Every toggle of the dashboard (dbc.Switch, dbc.Checklist with switch=True): dark when off, light when on, so that
+   it looks lit when on (the SLATE theme's are the other way round); the focused state too. */
+
+.form-check.form-switch .form-check-input,
+.form-check.form-switch .form-check-input:focus,
+.form-check .form-check-input[role="switch"],
+.form-check .form-check-input[role="switch"]:focus {
+    background-color: #272b30;
+    border-color: #7a8288;
+    background-image: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='-4 -4 8 8'%3e%3ccircle r='3' fill='%23aaaaaa'/%3e%3c/svg%3e");
+}
+
+.form-check.form-switch .form-check-input:checked,
+.form-check.form-switch .form-check-input:checked:focus,
+.form-check .form-check-input[role="switch"]:checked,
+.form-check .form-check-input[role="switch"]:checked:focus {
+    background-color: #e9ecef;
+    border-color: #e9ecef;
+    background-image: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='-4 -4 8 8'%3e%3ccircle r='3' fill='%23272b30'/%3e%3c/svg%3e");
+}

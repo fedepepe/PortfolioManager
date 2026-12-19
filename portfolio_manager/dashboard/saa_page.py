@@ -235,7 +235,6 @@ def instruments_section() -> html.Div:
                             value=['currency'],
                             id='saa-filters',
                             switch=True,
-                            className='saa-switches',
                         ),
                         width=6,
                     ),

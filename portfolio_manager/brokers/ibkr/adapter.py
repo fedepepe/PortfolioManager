@@ -6,6 +6,8 @@ import dataclasses
 import logging
 from datetime import date, timedelta
 
+import pandas as pd
+
 from portfolio_manager.brokers.ibkr.flex import (
     FlexCredentials,
     download_periods,
@@ -14,7 +16,7 @@ from portfolio_manager.brokers.ibkr.flex import (
     split_period,
     statement_info,
 )
-from portfolio_manager.brokers.ibkr.ledger import ibkr_ledger
+from portfolio_manager.brokers.ibkr.ledger import ibkr_instruments, ibkr_ledger
 from portfolio_manager.brokers.ledger import AccountLedger
 from portfolio_manager.config.accounts import Account, attach_default_benchmark
 from portfolio_manager.storage.queries import (
@@ -91,3 +93,7 @@ class IbkrAdapter:
     def ledger(self, account: Account) -> AccountLedger:
         """The saved reports as a ledger (see brokers.ibkr.ledger)."""
         return ibkr_ledger(account)
+
+    def instruments(self, account: Account) -> pd.DataFrame:
+        """The instruments of the saved reports, by contract id (see brokers.ibkr.ledger)."""
+        return ibkr_instruments(account)

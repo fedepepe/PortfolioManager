@@ -1,9 +1,11 @@
 """The Degiro broker adapter (brokers.base.BrokerAdapter)."""
 
+import pandas as pd
+
 from portfolio_manager.brokers.degiro.charts import fetch_fx_charts, fetch_portfolio_charts
 from portfolio_manager.brokers.degiro.connection import connect_account, get_degiro_connection
 from portfolio_manager.brokers.degiro.ledger import degiro_ledger
-from portfolio_manager.brokers.degiro.products import fetch_portfolio_products_info
+from portfolio_manager.brokers.degiro.products import fetch_portfolio_products_info, load_portfolio_products
 from portfolio_manager.brokers.degiro.transactions import fetch_account_movements, fetch_tx_history
 from portfolio_manager.brokers.ledger import AccountLedger
 from portfolio_manager.config.accounts import Account
@@ -30,3 +32,7 @@ class DegiroAdapter:
     def ledger(self, account: Account) -> AccountLedger:
         """The saved records as a ledger (see brokers.degiro.ledger)."""
         return degiro_ledger(account)
+
+    def instruments(self, account: Account) -> pd.DataFrame:
+        """The saved Degiro products of the account (all their columns), by product id."""
+        return load_portfolio_products(account=account)

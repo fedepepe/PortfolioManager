@@ -211,11 +211,7 @@ def run_connect(n_clicks) -> list:
         if benchmark is not None
         else f'There is no default benchmark for {account.currency}. '
     )
-    if account.broker == Brokers.IBKR:  # its reports are not translated into a portfolio yet
-        next_step = 'The IBKR reports are saved; the portfolio of IBKR accounts is not available yet.'
-    else:
-        next_step = 'Next: press Update on the Portfolio page.'
-    return account_row(account, dbc.Alert(text + next_step, color='success'))
+    return account_row(account, dbc.Alert(text + 'Next: press Update on the Portfolio page.', color='success'))
 
 
 # at the click, in the browser: the button disabled and the progress shown, until the row is drawn again with the result

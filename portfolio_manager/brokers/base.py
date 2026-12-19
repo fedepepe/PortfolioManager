@@ -2,8 +2,13 @@
 
 from typing import Protocol
 
+import pandas as pd
+
 from portfolio_manager.brokers.ledger import AccountLedger
 from portfolio_manager.config.accounts import Account, Brokers
+
+# the details of an instrument shown by the dashboard (BrokerAdapter.instruments)
+INSTRUMENT_COLUMNS = ['name', 'symbol', 'isin', 'currency', 'product_type']
 
 
 class BrokerAdapter(Protocol):
@@ -21,6 +26,12 @@ class BrokerAdapter(Protocol):
 
     def ledger(self, account: Account) -> AccountLedger:
         """The account's saved records as a ledger (no download)."""
+        ...
+
+    def instruments(self, account: Account) -> pd.DataFrame:
+        """The saved details of the instruments traded in the account, by the ledger's instrument id: name, symbol,
+        isin, currency and product_type (STOCK, ETF, BOND, ...; see INSTRUMENT_COLUMNS).
+        """
         ...
 
 

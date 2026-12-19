@@ -50,7 +50,7 @@ from portfolio_manager.utils.logs import hide_secrets
 
 logger = logging.getLogger(__name__)
 
-NO_DATA_HINT = 'press Update (downloads the Degiro data, a few minutes)'
+NO_DATA_HINT = "press Update (downloads the broker's data, a few minutes)"
 UPDATE_COLOR = 'primary'  # Update button: nothing new to download
 UPDATE_AVAILABLE_COLOR = 'warning'  # Update button: the prices of a later trading day are final
 # legend of the pie charts on their right: the pie keeps its size whatever the length of the legend

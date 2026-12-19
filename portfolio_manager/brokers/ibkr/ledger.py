@@ -27,6 +27,7 @@ from datetime import datetime
 import numpy as np
 import pandas as pd
 
+from portfolio_manager.brokers.base import INSTRUMENT_COLUMNS
 from portfolio_manager.brokers.ibkr.flex import parse_date
 from portfolio_manager.brokers.ledger import CASH_COLUMNS, TRADE_COLUMNS, AccountLedger, CashKind
 from portfolio_manager.config.accounts import Account
@@ -213,14 +214,12 @@ def cash_transactions(rows: list[dict], account_name: str) -> pd.DataFrame:
 
 
 def instruments(rows: dict[str, list[dict]], trades: pd.DataFrame) -> pd.DataFrame:
-    """Symbol and currency of each instrument traded, by contract id (in the order of the first trades)."""
-    info = {}
-    for tag in ('SecurityInfo', 'Trade', 'OpenPosition'):
-        for r in rows[tag]:
-            if r.get('conid') and r.get('assetCategory') in TRADED_ASSETS and r.get('currency'):
-                info.setdefault(int(r['conid']), (r.get('symbol') or r.get('description'), r['currency']))
-    ids = list(dict.fromkeys(trades['instrument']))
-    return pd.DataFrame([info[i] for i in ids], index=pd.Index(ids), columns=['symbol', 'currency'])
+    """Symbol (the name, if none) and currency of each instrument traded, by contract id, in the order of the first
+    trades.
+    """
+    details = instrument_details(rows).reindex(list(dict.fromkeys(trades['instrument'])))
+    details['symbol'] = details['symbol'].fillna(details['name'])
+    return details[['symbol', 'currency']]
 
 
 def prices(rows: dict[str, list[dict]], trades: pd.DataFrame, days: pd.DatetimeIndex) -> pd.DataFrame:
@@ -271,16 +270,51 @@ def ibkr_ledger(account: Account) -> AccountLedger:
     days = nav_days(rows)
     rates = fx_rates(rows, account.currency, days)
     trades = instrument_trades(rows['Trade'], rates, account.currency)
+    instrument_prices = prices(rows, trades, days)
     cash = pd.concat([cash_transactions(rows['CashTransaction'], account.name), conversions(rows['Trade'])])
     return AccountLedger(
         trades=trades,
         cash=cash.sort_index(kind='stable'),
         instruments=instruments(rows, trades),
-        prices=prices(rows, trades, days),
+        prices=instrument_prices,
         fx_rates=rates,
-        adjusted_prices=None,  # IBKR's prices only (Yahoo's adjusted prices: later)
+        adjusted_prices=pd.DataFrame(index=days),  # none yet: the backtest uses IBKR's prices (Yahoo's: later)
         cash_currencies=None,  # the cash of every currency stays in its currency
     )
+
+
+def product_type(row: dict) -> str:
+    """The product type of an instrument, as Degiro's (STOCK, ETF, BOND, ...): IBKR's asset category, an ETF by its
+    sub-category.
+    """
+    category = row.get('assetCategory', '')
+    if category == 'STK' and row.get('subCategory', '').upper() == 'ETF':
+        return 'ETF'
+    return {'STK': 'STOCK', 'ETF': 'ETF', 'BOND': 'BOND', 'FUND': 'FUND', 'WAR': 'WARRANT'}.get(category, category)
+
+
+def instrument_details(rows: dict[str, list[dict]]) -> pd.DataFrame:
+    """Name, symbol, ISIN, currency and product type of every instrument of the reports, by contract id (the
+    Financial Instrument Information first, then the trades and positions).
+    """
+    details = {}
+    for tag in ('SecurityInfo', 'Trade', 'OpenPosition'):
+        for r in rows[tag]:
+            if r.get('conid') and r.get('assetCategory') in TRADED_ASSETS and r.get('currency'):
+                details.setdefault(
+                    int(r['conid']),
+                    (r.get('description') or None, r.get('symbol') or None, r.get('isin') or None, r['currency'],
+                     product_type(r)),
+                )  # fmt: skip
+    table = pd.DataFrame.from_dict(details, orient='index', columns=INSTRUMENT_COLUMNS)
+    return table
+
+
+def ibkr_instruments(account: Account) -> pd.DataFrame:
+    """The instruments traded in the account (see instrument_details), by contract id, in the order of the trades."""
+    rows = report_rows(query_ibkr_flex_reports(account.name))
+    traded = [int(r['conid']) for r in detailed(rows['Trade']) if r.get('assetCategory') in TRADED_ASSETS]
+    return instrument_details(rows).reindex(list(dict.fromkeys(traded)))
 
 
 def ibkr_nav(account: Account) -> pd.Series:

@@ -7,7 +7,8 @@ import pandas as pd
 
 from portfolio_manager.analytics.performance import load_performance_data_benchmark, load_performance_data_portfolio
 from portfolio_manager.backtest.workflows import load_backtest_data
-from portfolio_manager.brokers.degiro.products import adjust_prod_column_labels, load_portfolio_products
+from portfolio_manager.brokers.base import broker_adapter
+from portfolio_manager.brokers.degiro.products import adjust_prod_column_labels
 from portfolio_manager.config.accounts import Account
 from portfolio_manager.config.settings import DEFAULT_CORR_DATA_FREQ
 from portfolio_manager.optimization.objectives import vol_risk_contr
@@ -30,7 +31,7 @@ PORTFOLIO_PAGE_FIELDS = ['cum_time_weighted_return', 'effective_weights', 'close
 
 UNKNOWN = 'Unknown'  # the class or region of an instrument that is not known
 CASH = 'Cash'
-# asset class of the products that are not classified ETFs, by Degiro product type
+# asset class of the products that are not classified ETFs, by product type (BrokerAdapter.instruments)
 PRODUCT_TYPE_CLASSES = {'STOCK': 'Equity', 'BOND': 'Fixed Income'}
 # region of a bond or stock held directly, from the country of its ISIN (the issuer's): the regions of the ETF
 # classification (analytics.subclasses); the United States are North America for equity
@@ -92,7 +93,7 @@ class PortfolioData:
         self.hist_data = load_backtest_data(name=self.account.name, fields=PORTFOLIO_PAGE_FIELDS)
         self.perf_dct = load_performance_data_portfolio(account=self.account)
         self.perf_bm_dct = load_performance_data_benchmark(account=self.account)
-        self.prod_df = adjust_prod_column_labels(load_portfolio_products(account=self.account))
+        self.prod_df = adjust_prod_column_labels(broker_adapter(self.account).instruments(self.account))
         self.returns_adj_weekly_df = self.hist_data.close_adj.resample(DEFAULT_CORR_DATA_FREQ).last().pct_change()
         self.alloc_risk_df = self.get_alloc_risk()
         held = self.alloc_risk_df.drop(CASH, errors='ignore')

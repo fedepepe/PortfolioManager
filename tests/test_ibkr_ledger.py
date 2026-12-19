@@ -6,11 +6,15 @@ import logging
 import pandas as pd
 import pytest
 
+import portfolio_manager.analytics.performance as performance
+import portfolio_manager.backtest.workflows as workflows
 import portfolio_manager.storage.queries as sql
 from portfolio_manager.backtest.workflows import backtest_ledger
-from portfolio_manager.brokers.ibkr.ledger import ibkr_ledger, ibkr_nav, parse_time, report_rows
+from portfolio_manager.brokers.ibkr.adapter import IbkrAdapter
+from portfolio_manager.brokers.ibkr.ledger import ibkr_ledger, ibkr_nav, parse_time, product_type, report_rows
 from portfolio_manager.brokers.ledger import CashKind
 from portfolio_manager.config.accounts import Brokers, add_account
+from portfolio_manager.dashboard.portfolio_data import AllocationRiskLabels, PortfolioData
 
 DAYS = ['20260102', '20260105', '20260106', '20260107', '20260108']
 USD_CHF = dict(zip(DAYS, ['0.88', '0.88', '0.879', '0.885', '0.89'], strict=True))
@@ -166,3 +170,22 @@ def test_ibkr_nav_and_times(account):
     assert parse_time('20261211') == pd.Timestamp('2026-12-11')
     rows = report_rows([report([statement('20260106', {'Trades': [PURCHASE, PURCHASE]})])])
     assert len(rows['Trade']) == 1  # the same transaction once
+
+
+def test_the_instruments_of_the_reports(account):
+    details = IbkrAdapter().instruments(account)
+    assert details.loc[1001].to_dict() == {
+        'name': None, 'symbol': 'VOO', 'isin': None, 'currency': 'USD', 'product_type': 'STOCK',
+    }  # fmt: skip
+    assert product_type({'assetCategory': 'STK', 'subCategory': 'ETF'}) == 'ETF'
+
+
+def test_the_portfolio_page_data_of_an_ibkr_account(account, tmp_path, monkeypatch):
+    monkeypatch.setattr(workflows, 'DATA_DIR', str(tmp_path / 'data'))
+    monkeypatch.setattr(performance, 'RESULTS_DIR', str(tmp_path / 'results'))
+    data = workflows.backtest_portfolio_account(account)
+    performance.compute_portfolio_performance(account=account, hist_portfolio_data=data, hist_benchmark_data=data)
+    page_data = PortfolioData(account)
+    allocation = page_data.alloc_risk_df[AllocationRiskLabels.ALLOCATION]
+    assert list(allocation.index) == [1001, 'Cash'] and allocation.sum() == pytest.approx(1.0)
+    assert page_data.alloc_risk_df.loc[1001, AllocationRiskLabels.SYMBOL] == 'VOO'

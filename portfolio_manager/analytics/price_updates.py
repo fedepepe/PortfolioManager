@@ -12,7 +12,7 @@ that stored new data, the candidates computed today for the allocations are comp
 The interest rates of the research (market_data.rates) are updated once a day, from FINAL_HOUR (again after RETRY_AFTER
 when a download failed).
 
-Degiro data is not downloaded here (Update button of the Portfolio page).
+The brokers' data (Degiro, Interactive Brokers) is not downloaded here (Update button of the Portfolio page).
 
 The downloads started from the dashboard come first: while one runs (inside user_download), the background update waits
 before its next listing (the one being downloaded finishes) and goes on once they are all done.

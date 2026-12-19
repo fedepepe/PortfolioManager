@@ -415,7 +415,7 @@ def _complete_adjusted_prices(name: str, prices_df: pd.DataFrame, close_adj_df: 
         return None
     close_adj_df = close_adj_df.reindex(index=prices_df.index).ffill()
     missing_tickers = [t for t in prices_df if t not in close_adj_df]
-    if len(missing_tickers) == prices_df.shape[1]:
+    if missing_tickers and len(missing_tickers) == prices_df.shape[1]:
         logger.warning(
             '%s: no adjusted prices match the instruments of the portfolio, using unadjusted prices for all', name
         )

@@ -27,13 +27,14 @@ pip install -r requirements-dev.txt        # app + test and lint tools (requirem
 
 ### Accounts and credentials
 
-Accounts are saved in the database: name (the portfolio name), broker (Degiro only so far), base currency and
-credentials file. They are added and connected on the **Accounts** page of the dashboard (see "First run" below),
+Accounts are saved in the database: name (the portfolio name), broker (Degiro or Interactive Brokers), base currency
+and credentials file. They are added and connected on the **Accounts** page of the dashboard (see "First run" below),
 or from the command line:
 
 ```bash
 python tasks.py add-account --name "Portfolio USD"   # credentials file: portfolio_usd.json
-python tasks.py connect-account --account "Portfolio USD"   # base currency and currency pairs from Degiro
+python tasks.py add-account --name "IBKR CHF" --broker "Interactive Brokers"
+python tasks.py connect-account --account "Portfolio USD"   # base currency (and currency pairs) from the broker
 ```
 
 At each **Update** (and with `connect-account`) the base currency of the account and the currency pairs traded at
@@ -57,6 +58,26 @@ Each account needs a JSON credentials file in the `credentials/` folder (never c
 it is read from Degiro at each login. If the environment variable `DEGIRO_ACCOUNT` is set,
 the library reads the credentials from it instead of the file, for every account.
 
+An Interactive Brokers account is read through the
+[Flex Web Service](https://www.interactivebrokers.com/campus/ibkr-api-page/flex-web-service): its credentials file
+holds the Flex Web Service token and the id of an Activity Flex Query (both from IBKR's portal, Performance & Reports >
+Flex Queries):
+
+```json
+{
+  "token": "...",
+  "query_id": "..."
+}
+```
+
+The query, in XML with a breakout by day, includes the sections Account Information, Net Asset Value (NAV) in Base,
+Cash Report, Cash Transactions, Trades (executions), Open Positions, Prior Period Positions, Corporate Actions,
+Transfers, Statement of Funds and Financial Instrument Information, with **Include Currency Rates** set to Yes. Each
+Update downloads the new days (the last 7 again); the first one goes back to the opening of the account, a year per
+request. The reports are saved in the database as IBKR sends them, and the backtest values the positions at IBKR's
+daily closing prices and exchange rates. The token expires after the lifetime chosen in the portal: then a new one goes
+in the file. Corporate actions (e.g. splits) and transfers of positions are not translated yet (a warning names them).
+
 ## Running
 
 ```bash
@@ -64,7 +85,7 @@ python main.py
 ```
 
 Then open <http://127.0.0.1:8000/portfolio_manager>. Start-up and the pages only read the data saved by previous
-runs; the Degiro data is downloaded only with the **Update** button (Portfolio page), which turns orange when the
+runs; the brokers' data is downloaded only with the **Update** button (Portfolio page), which turns orange when the
 prices of a newer trading day are available. The Yahoo Finance data of the listings in use (allocations, benchmarks,
 portfolios, the instruments of the Tactical Asset Allocation research, then the catalog from the most traded) is brought
 up to date in the background while the server runs: the prices of a trading day count as final from 08:00 of the next
@@ -80,8 +101,8 @@ With no saved data, the dashboard opens on the **Accounts** page (also in the si
 1. Choose the broker, type the portfolio name and press **Add account**.
 2. Save the credentials of the account in the file shown (e.g. `credentials/portfolio_chf.json`, see above); the list
    says whether the file is found.
-3. Press **Connect**: the base currency of the account and the currency pairs are read from Degiro, and an account in
-   CHF or EUR gets its default benchmark.
+3. Press **Connect**: the base currency of the account (and, at Degiro, the currency pairs) is read from the broker,
+   and an account in CHF or EUR gets its default benchmark.
 4. On the **Portfolio** page, press **Update**: the first download of the transactions, cash movements and prices
    takes a few minutes; then the figures are drawn.
 
@@ -183,7 +204,7 @@ Nothing in these folders is committed:
 | `data/` | the SQLite database (`portfolio.db`, called `degiro.db` until the second broker: renamed at the first start) with the broker downloads and the market data, an Excel copy of the downloads of each account (transactions, cash movements, products, prices, exchange rates), and an Excel copy of each backtest (`*_visual.xlsx`: tickers as column labels), for inspection |
 | `data/derived/` | the working copy of the backtests and performance results (Parquet tables), read by the dashboard |
 | `results/` | an Excel copy of the performance results, the ETF catalogs, the Yahoo mapping and the ETF classes, for inspection |
-| `credentials/` | the Degiro credentials |
+| `credentials/` | the broker credentials (Degiro, Interactive Brokers) and the Telegram bot settings |
 
 Results saved before the Parquet tables are converted with `python tasks.py convert-results` (until then they are read
 from the Excel files).
@@ -219,7 +240,8 @@ tasks.py                   command-line maintenance tasks
 portfolio_manager/
 ├── config/                accounts, account settings, paths and constants
 ├── brokers/               broker accounts translated into a common ledger; degiro/: Degiro API (connection,
-│                          products, transactions, price charts, currency conversions)
+│                          products, transactions, price charts, currency conversions); ibkr/: Interactive
+│                          Brokers Flex Web Service (reports, ledger)
 ├── market_data/           Yahoo Finance
 ├── storage/               database (models, queries, schema upgrades), Parquet tables and Excel files
 ├── backtest/              portfolio model, backtest engine, account/benchmark/allocation workflows

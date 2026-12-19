@@ -1,5 +1,5 @@
 """Logging of the entry points (main.py, tasks.py), without secrets: the Degiro login tokens and account numbers, the
-Telegram bot token.
+Telegram bot token, the IBKR Flex token.
 """
 
 import logging
@@ -7,8 +7,8 @@ import os
 import re
 from logging.handlers import RotatingFileHandler
 
-# Degiro session ids (login tokens) and account numbers, as they appear in the messages of degiro-connector, and the
-# Telegram bot token
+# Degiro session ids (login tokens) and account numbers, as they appear in the messages of degiro-connector, the
+# Telegram bot token and the IBKR Flex token
 SECRET_PATTERNS = [
     (re.compile(r"""(['"]?sessionId['"]?\s*[:=]\s*['"]?)[^'",;&\s}]+"""), r'\1<hidden>'),
     (re.compile(r'(jsessionid=)[^;&?/\s"\']+', re.IGNORECASE), r'\1<hidden>'),
@@ -16,6 +16,8 @@ SECRET_PATTERNS = [
     (re.compile(r'(/account/info/)\d+'), r'\1<hidden>'),
     # Telegram bot tokens (bot id:secret), e.g. in the URLs of the Bot API
     (re.compile(r'\d{5,}:[A-Za-z0-9_-]{30,}'), '<hidden>'),
+    # the Interactive Brokers Flex Web Service token, the t parameter of its URLs
+    (re.compile(r'([?&]t=)[^&\s\'"]+'), r'\1<hidden>'),
 ]
 
 

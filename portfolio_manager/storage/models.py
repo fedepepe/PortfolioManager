@@ -11,6 +11,7 @@ from sqlalchemy import (
     Index,
     Integer,
     String,
+    Text,
     UniqueConstraint,
     inspect,
 )
@@ -433,6 +434,18 @@ class SaaInstrument(Base):
     bucket = Column(String)  # value of the bucket (None: the class is not split)
     weight = Column(Float, nullable=False)  # fraction of the bucket
     position = Column(Integer, nullable=False)
+
+
+# Interactive Brokers: the Flex reports downloaded (brokers/ibkr), as IBKR sent them
+class IbkrFlexReport(Base):
+    """An Activity Flex Query report of an account, for a period (the XML of IBKR, read by the IBKR ledger)."""
+
+    __tablename__ = 'ibkr_flex_reports'
+    account = Column(String, primary_key=True)
+    from_date = Column(Date, primary_key=True)
+    to_date = Column(Date, primary_key=True)
+    downloaded_at = Column(DateTime, nullable=False)
+    xml = Column(Text, nullable=False)
 
 
 # Price alerts (see alerts/): the listings watched, the alerts found and the switch of the monitor

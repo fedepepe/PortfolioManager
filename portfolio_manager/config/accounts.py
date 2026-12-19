@@ -14,6 +14,7 @@ class Brokers(Enum):
     """Supported brokers."""
 
     DEGIRO = 'Degiro'
+    IBKR = 'Interactive Brokers'
 
 
 @dataclass(frozen=True)

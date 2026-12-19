@@ -31,6 +31,10 @@ def broker_adapter(account: Account) -> BrokerAdapter:
         from portfolio_manager.brokers.degiro.adapter import DegiroAdapter
 
         return DegiroAdapter()
+    if account.broker == Brokers.IBKR:
+        from portfolio_manager.brokers.ibkr.adapter import IbkrAdapter
+
+        return IbkrAdapter()
     raise NotImplementedError(f'{account.broker.value} accounts are not supported yet')
 
 

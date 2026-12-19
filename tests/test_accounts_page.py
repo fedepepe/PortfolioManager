@@ -180,3 +180,35 @@ def test_update_time_of_the_selected_account(client, monkeypatch):
     monkeypatch.setattr(service, 'tables_version', lambda folder: 0.0)
     page = render(client, 'fig_comp.figure', 'dropdown-portfolio', 'Portfolio CHF')
     assert page['update-status']['children'] == ''
+
+
+def test_a_second_connection_of_the_same_account_is_refused_while_one_runs(client, credentials_found, monkeypatch):
+    nested = []
+
+    def slow_connection(account):
+        nested.append(connect(client, account.name))  # e.g. a click in another tab, while this one runs
+        return connection.connect_account(account, conn=FakeConnection())
+
+    monkeypatch.setattr(accounts_page, 'connect_account', slow_connection)
+    add_account('Portfolio CHF', Brokers.DEGIRO)
+    row = connect(client, 'Portfolio CHF')
+    assert 'running already' in nested[0] and 'Connected: base currency CHF' in row
+
+
+def test_a_failed_connection_can_be_tried_again(client, credentials_found, monkeypatch):
+    def failing(account):
+        raise ConnectionError('no network')
+
+    monkeypatch.setattr(accounts_page, 'connect_account', failing)
+    add_account('Portfolio CHF', Brokers.DEGIRO)
+    assert 'Not connected' in connect(client, 'Portfolio CHF')
+    assert 'Not connected' in connect(client, 'Portfolio CHF')  # not refused as running
+
+
+def test_connecting_shows_its_progress_in_the_browser(client):
+    add_account('IBKR CHF', Brokers.IBKR)
+    listed = json.dumps(add(client, 'Portfolio USD')['accounts-list'])
+    assert 'connect-progress' in listed and 'IBKR prepares the report' in listed
+    deps = client.get('/_dash-dependencies').get_json()
+    # the callback showing the progress at the click runs in the browser, before the connection
+    assert any('connect-progress' in d['output'] and 'button-connect' in d['output'] for d in deps)

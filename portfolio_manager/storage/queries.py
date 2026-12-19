@@ -34,6 +34,7 @@ from portfolio_manager.storage.models import (
     DegiroYahooMap,
     EtfCatalogEntry,
     EtfClass,
+    IbkrFlexReport,
     IndexChange,
     IndexMember,
     InterestRate,
@@ -1113,3 +1114,37 @@ def query_alert_monitor_status() -> dict[str, Any] | None:
         if row is None:
             return None
         return {c.name: getattr(row, c.name) for c in AlertMonitorStatus.__table__.columns if c.name != 'id'}
+
+
+def save_ibkr_flex_report(account_name: str, from_date: date, to_date: date, xml: str):
+    """Save (or replace) the Flex report of an account for a period, dated now."""
+    row = {'from_date': from_date, 'to_date': to_date, 'downloaded_at': datetime.now(), 'xml': xml}
+    stmt = sqlite_insert(IbkrFlexReport).values(account=account_name, **row)
+    stmt = stmt.on_conflict_do_update(
+        index_elements=[IbkrFlexReport.account, IbkrFlexReport.from_date, IbkrFlexReport.to_date], set_=row
+    )
+    with SessionLocal() as session:
+        session.execute(stmt)
+        session.commit()
+
+
+def query_ibkr_flex_periods(account_name: str) -> list[tuple[date, date]]:
+    """The periods of the saved Flex reports of an account, from the earliest."""
+    stmt = (
+        select(IbkrFlexReport.from_date, IbkrFlexReport.to_date)
+        .where(IbkrFlexReport.account == account_name)
+        .order_by(IbkrFlexReport.from_date, IbkrFlexReport.to_date)
+    )
+    with SessionLocal() as session:
+        return [(row.from_date, row.to_date) for row in session.execute(stmt)]
+
+
+def query_ibkr_flex_reports(account_name: str) -> list[str]:
+    """The XML of the saved Flex reports of an account, from the earliest period."""
+    stmt = (
+        select(IbkrFlexReport.xml)
+        .where(IbkrFlexReport.account == account_name)
+        .order_by(IbkrFlexReport.from_date, IbkrFlexReport.to_date)
+    )
+    with SessionLocal() as session:
+        return list(session.scalars(stmt))

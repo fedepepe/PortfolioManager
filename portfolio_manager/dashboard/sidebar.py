@@ -5,6 +5,7 @@ from dash import Input, Output, State, callback, ctx, html
 
 from portfolio_manager.config.accounts import default_account, get_account
 from portfolio_manager.dashboard.accounts_page import build_content_accounts
+from portfolio_manager.dashboard.alerts_page import build_content_alerts
 from portfolio_manager.dashboard.common import SIDEBAR_STYLE
 from portfolio_manager.dashboard.markets_page import build_content_markets
 from portfolio_manager.dashboard.portfolio_page import build_content_portfolio
@@ -23,6 +24,8 @@ sidebar = html.Div(
                             dbc.Button('Markets', id='button-markets'),
                             html.Br(),
                             dbc.Button('Strategic Asset Allocation', id='button-saa'),
+                            html.Br(),
+                            dbc.Button('Alerts', id='button-alerts'),
                             html.Br(),
                             dbc.Button('Accounts', id='button-accounts'),
                         ],
@@ -43,10 +46,11 @@ sidebar = html.Div(
     Input('button-portfolio', 'n_clicks'),
     Input('button-markets', 'n_clicks'),
     Input('button-saa', 'n_clicks'),
+    Input('button-alerts', 'n_clicks'),
     Input('button-accounts', 'n_clicks'),
     State('store-account', 'data'),
 )
-def switch_content(n1, n2, n3, n4, account_name):
+def switch_content(n1, n2, n3, n_alerts, n4, account_name):
     """Show the page of the clicked sidebar button for the remembered account; the Accounts page without accounts,
     and at start-up while the account is not connected.
     """
@@ -56,6 +60,8 @@ def switch_content(n1, n2, n3, n4, account_name):
         return build_content_accounts()
     if ctx.triggered_id == 'button-markets':
         return build_content_markets()
+    elif ctx.triggered_id == 'button-alerts':
+        return build_content_alerts()
     elif ctx.triggered_id == 'button-saa':
         return build_content_saa(account=account)
     else:

@@ -44,6 +44,7 @@ from portfolio_manager.storage.queries import (
     query_degiro_yahoo_map,
     query_index_members,
     query_taa_instruments,
+    query_watchlist,
 )
 
 logger = logging.getLogger(__name__)
@@ -70,12 +71,12 @@ class UpdateStatus:
 
 
 def priority_tickers() -> list[str]:
-    """The listings to keep up to date, in order of priority (no duplicates): the instruments of the saved allocations,
-    of the benchmarks and of the portfolios of every account, then those of the Tactical Asset Allocation research,
-    then the catalog from the most traded listing.
+    """The listings to keep up to date, in order of priority (no duplicates): the watchlist of the price alerts, the
+    instruments of the saved allocations, of the benchmarks and of the portfolios of every account, then those of the
+    Tactical Asset Allocation research, then the catalog from the most traded listing.
     """
     accounts = list_accounts()
-    first = []
+    first = query_watchlist()
     for account in accounts:
         for name in list_allocations(account.name):
             allocation = query_allocation(account.name, name)

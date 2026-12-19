@@ -161,6 +161,19 @@ python tasks.py fetch-former-members               # S&P 500 changes and former 
 python tasks.py taa-research                       # backtest and test the TAA strategies: results/taa_research.xlsx
 ```
 
+### Price alerts
+
+The Alerts page holds the watchlist and the on/off switch of the price alerts: a Telegram message when the price of a
+listing reaches its lowest or highest close of the last 3, 6 or 12 months (its setup steps are on the page). The prices
+are checked on weekdays from 09:00 to 17:30 (Zurich time) by the monitor, a background process of its own that keeps
+the computer awake meanwhile (it cannot wake it); its messages are in `data/alert_monitor.log`.
+
+```
+python tasks.py install-alert-monitor   # start the monitor at every Windows logon (scheduled task), and now
+python tasks.py remove-alert-monitor    # stop it and remove the scheduled task
+python tasks.py monitor-alerts          # run it in this terminal instead, until Ctrl+C (one monitor at a time)
+```
+
 ## Data
 
 Nothing in these folders is committed:

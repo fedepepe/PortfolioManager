@@ -11,6 +11,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from portfolio_manager.alerts.rules import AlertKind, Breach
 from portfolio_manager.brokers.degiro.definitions import Exchanges, ProductTypes
 from portfolio_manager.brokers.degiro.models import DegiroProductItem
 from portfolio_manager.config.account_settings import Benchmark
@@ -22,6 +23,8 @@ from portfolio_manager.optimization.settings import OptimizationSettings
 from portfolio_manager.storage.db import SessionLocal, engine
 from portfolio_manager.storage.models import (
     AccountSetting,
+    AlertMonitorStatus,
+    AlertSetting,
     BenchmarkComponent,
     BrokerAccount,
     CurrencyPair,
@@ -35,6 +38,7 @@ from portfolio_manager.storage.models import (
     IndexMember,
     InterestRate,
     MarketInstrumentEntry,
+    PriceAlert,
     Product,
     SaaAllocation,
     SaaBucket,
@@ -42,6 +46,7 @@ from portfolio_manager.storage.models import (
     SaaInstrument,
     TaaInstrumentEntry,
     TaaRateSeriesEntry,
+    WatchlistEntry,
     YahooCurrencyFix,
     YahooInstrument,
     YahooPrice,
@@ -995,3 +1000,116 @@ def _delete_allocation(session: Session, account_name: str, name: str):
     for table in SAA_TABLES:
         session.execute(delete(table).where(table.account == account_name, table.allocation == name))
     session.execute(delete(SaaAllocation).where(SaaAllocation.account == account_name, SaaAllocation.name == name))
+
+
+def query_watchlist() -> list[str]:
+    """The listings of the watchlist, in the order they were added."""
+    with SessionLocal() as session:
+        return list(session.scalars(select(WatchlistEntry.ticker).order_by(WatchlistEntry.added_at)))
+
+
+def add_to_watchlist(ticker: str):
+    """Add a listing to the watchlist (already in it: nothing happens)."""
+    stmt = sqlite_insert(WatchlistEntry).values(ticker=ticker, added_at=datetime.now()).on_conflict_do_nothing()
+    with SessionLocal() as session:
+        session.execute(stmt)
+        session.commit()
+
+
+def remove_from_watchlist(ticker: str):
+    """Remove a listing from the watchlist (its alerts are kept)."""
+    with SessionLocal() as session:
+        session.execute(delete(WatchlistEntry).where(WatchlistEntry.ticker == ticker))
+        session.commit()
+
+
+def query_alert_monitor_on() -> bool:
+    """Whether the price alert monitor is switched on (off until switched on once)."""
+    with SessionLocal() as session:
+        setting = session.get(AlertSetting, 1)
+        return bool(setting.monitor_on) if setting is not None else False
+
+
+def save_alert_monitor_on(on: bool):
+    """Switch the price alert monitor on or off."""
+    stmt = sqlite_insert(AlertSetting).values(id=1, monitor_on=on)
+    stmt = stmt.on_conflict_do_update(index_elements=[AlertSetting.id], set_={'monitor_on': on})
+    with SessionLocal() as session:
+        session.execute(stmt)
+        session.commit()
+
+
+def save_price_alert(breach: Breach, detected_at: datetime) -> bool:
+    """Record a breach, unless its day already has an alert of its kind for a window as long or longer; True if
+    recorded (new, or for a longer window: to be sent, again).
+    """
+    with SessionLocal() as session:
+        existing = session.get(PriceAlert, (breach.ticker, breach.day, breach.kind.value))
+        if existing is not None and existing.window_months >= breach.window_months:
+            return False
+        row = {
+            'ticker': breach.ticker,
+            'day': breach.day,
+            'kind': breach.kind.value,
+            'window_months': breach.window_months,
+            'price': breach.price,
+            'price_at': breach.price_at,
+            'extreme': breach.extreme,
+            'extreme_day': breach.extreme_day,
+            'detected_at': detected_at,
+            'sent_at': None,
+        }
+        stmt = sqlite_insert(PriceAlert).values(**row)
+        stmt = stmt.on_conflict_do_update(index_elements=[PriceAlert.ticker, PriceAlert.day, PriceAlert.kind], set_=row)
+        session.execute(stmt)
+        session.commit()
+    return True
+
+
+def query_price_alerts(unsent_only: bool = False, limit: int | None = None) -> list[tuple[Breach, datetime | None]]:
+    """The alerts with the time they were sent (None: not yet): the unsent ones from the oldest, or all from the
+    latest (at most limit).
+    """
+    stmt = select(PriceAlert)
+    if unsent_only:
+        stmt = stmt.where(PriceAlert.sent_at.is_(None)).order_by(PriceAlert.detected_at)
+    else:
+        stmt = stmt.order_by(PriceAlert.detected_at.desc())
+    if limit is not None:
+        stmt = stmt.limit(limit)
+    with SessionLocal() as session:
+        rows = session.scalars(stmt).all()
+    return [
+        (
+            Breach(r.ticker, AlertKind(r.kind), r.window_months, r.price, r.price_at, r.extreme, r.extreme_day),
+            r.sent_at,
+        )
+        for r in rows
+    ]
+
+
+def mark_price_alert_sent(breach: Breach, sent_at: datetime):
+    """Record when an alert was sent."""
+    with SessionLocal() as session:
+        alert = session.get(PriceAlert, (breach.ticker, breach.day, breach.kind.value))
+        if alert is not None:
+            alert.sent_at = sent_at
+            session.commit()
+
+
+def save_alert_monitor_status(values: dict[str, Any]):
+    """Record what the price alert monitor did last (the columns of alert_monitor_status but id)."""
+    stmt = sqlite_insert(AlertMonitorStatus).values(id=1, **values)
+    stmt = stmt.on_conflict_do_update(index_elements=[AlertMonitorStatus.id], set_=values)
+    with SessionLocal() as session:
+        session.execute(stmt)
+        session.commit()
+
+
+def query_alert_monitor_status() -> dict[str, Any] | None:
+    """What the price alert monitor did last (None: it never ran)."""
+    with SessionLocal() as session:
+        row = session.get(AlertMonitorStatus, 1)
+        if row is None:
+            return None
+        return {c.name: getattr(row, c.name) for c in AlertMonitorStatus.__table__.columns if c.name != 'id'}

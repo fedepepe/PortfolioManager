@@ -4,6 +4,7 @@ Examples:
     python tasks.py update                      # like the Update button, for every account
     python tasks.py refresh-benchmark --account "Portfolio EUR"
     python tasks.py add-account --name "Portfolio USD" --currency USD
+    python tasks.py monitor-alerts              # the price alert monitor (runs until stopped)
     python tasks.py --help
 """
 
@@ -381,6 +382,37 @@ def import_degiro_excel(args: argparse.Namespace):
         )
 
 
+def monitor_alerts(args: argparse.Namespace):
+    """Run the price alert monitor until stopped (Ctrl+C); exits if it is already running."""
+    from portfolio_manager.alerts.monitor import LOCK_FILE, LOG_FILE, run_alert_monitor
+    from portfolio_manager.utils.logs import add_log_file
+    from portfolio_manager.utils.single_instance import AlreadyRunning
+
+    add_log_file(LOG_FILE)
+    try:
+        run_alert_monitor()
+    except AlreadyRunning:
+        logger.info('The price alert monitor is already running (lock %s): nothing to do', LOCK_FILE)
+    except KeyboardInterrupt:
+        logger.info('Price alert monitor stopped')
+
+
+def install_alert_monitor(args: argparse.Namespace):
+    """Start the price alert monitor at every Windows logon (a scheduled task), and now."""
+    from portfolio_manager.alerts.logon_task import TASK_NAME, install_logon_task
+
+    install_logon_task()
+    logger.info('Scheduled task "%s" created and started: the monitor now starts at every logon', TASK_NAME)
+
+
+def remove_alert_monitor(args: argparse.Namespace):
+    """Stop the price alert monitor started at logon and remove its scheduled task."""
+    from portfolio_manager.alerts.logon_task import TASK_NAME, remove_logon_task
+
+    remove_logon_task()
+    logger.info('Scheduled task "%s" removed', TASK_NAME)
+
+
 # command name: (function, options it takes)
 COMMANDS: dict[str, tuple[Callable[[argparse.Namespace], None], tuple[str, ...]]] = {
     'add-account': (add_account_task, ('new_account',)),
@@ -404,6 +436,9 @@ COMMANDS: dict[str, tuple[Callable[[argparse.Namespace], None], tuple[str, ...]]
     'taa-research': (taa_research, ()),
     'convert-results': (convert_results, ('account',)),
     'import-degiro-excel': (import_degiro_excel, ('account',)),
+    'monitor-alerts': (monitor_alerts, ()),
+    'install-alert-monitor': (install_alert_monitor, ()),
+    'remove-alert-monitor': (remove_alert_monitor, ()),
 }
 
 

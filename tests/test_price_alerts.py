@@ -1,0 +1,359 @@
+# Price alerts: the rule, their records, the monitor (fake clock, prices, Telegram and keep-awake), Telegram's errors
+# without the token, and the Alerts page
+from datetime import date, datetime, timedelta
+
+import pandas as pd
+import pytest
+import requests
+
+import portfolio_manager.alerts.telegram as telegram
+import portfolio_manager.storage.queries as sql
+from portfolio_manager.alerts.logon_task import install_script, quoted
+from portfolio_manager.alerts.monitor import (
+    MARKET_TIME_ZONE,
+    POLL_EVERY,
+    RUNNING_TIMEOUT,
+    SWITCH_CHECK,
+    AlertMonitor,
+    alert_message,
+    market_open,
+    monitor_running,
+    next_opening,
+)
+from portfolio_manager.alerts.rules import AlertKind, Breach, breaches, window_extremes
+from portfolio_manager.alerts.watchlist import watchlist_bands
+from portfolio_manager.utils.logs import hide_secrets
+from portfolio_manager.utils.single_instance import AlreadyRunning, single_instance
+
+TOKEN = '123456789:AAHfakeTokenForTestsOnly_abcdefghijklmno'
+
+
+def closes(values: dict[str, float], start: str = '2025-01-02', end: str = '2026-06-30', base: float = 100.0):
+    """Business-day closes at base, with the given values on the given days."""
+    series = pd.Series(base, index=pd.bdate_range(start, end))
+    for day, value in values.items():
+        series[pd.Timestamp(day)] = value
+    return series
+
+
+def at(day: str, hour: int = 10, minute: int = 0) -> datetime:
+    return datetime.fromisoformat(day).replace(hour=hour, minute=minute)
+
+
+# THE RULE
+def test_the_longest_window_reached_is_reported():
+    # lowest close of 12 months 80 (Sep 2025), of 6 months 90 (2 Mar 2026), of 3 months (from 15 Mar) 95 (May 2026)
+    series = closes({'2025-09-15': 80.0, '2026-03-02': 90.0, '2026-05-11': 95.0})
+    found = breaches('X', series, 85.0, at('2026-06-15'))
+    assert found == [Breach('X', AlertKind.LOW, 6, 85.0, at('2026-06-15'), 90.0, date(2026, 3, 2))]
+    assert breaches('X', series, 79.0, at('2026-06-15'))[0].window_months == 12
+    assert breaches('X', series, 94.0, at('2026-06-15'))[0].window_months == 3
+    assert breaches('X', series, 96.0, at('2026-06-15')) == []  # above every low, below every high (100)
+
+
+def test_a_price_equal_to_the_extreme_counts_and_highs_too():
+    series = closes({'2026-05-11': 120.0})
+    found = breaches('X', series, 120.0, at('2026-06-15'))
+    assert [(b.kind, b.window_months, b.extreme) for b in found] == [(AlertKind.HIGH, 12, 120.0)]
+
+
+def test_windows_without_closes_are_left_out():
+    # the history stops before the 3-month window (e.g. a delisted listing)
+    series = closes({}, end='2026-02-27')
+    assert set(window_extremes(series, date(2026, 6, 15))) == {12, 6}
+
+
+def test_windows_longer_than_the_history_are_left_out():
+    series = closes({}, start='2026-01-05')  # 5 months of history
+    assert set(window_extremes(series, date(2026, 6, 15))) == {3}
+    series = closes({'2026-04-15': 90.0}, start='2026-01-05')
+    assert breaches('X', series, 85.0, at('2026-06-15'))[0].window_months == 3
+
+
+def test_the_closes_of_the_day_of_the_price_are_left_out():
+    # a close of today stored during the day (lower than the price) does not hide the breach
+    series = closes({'2026-06-15': 50.0})
+    assert breaches('X', series, 90.0, at('2026-06-15'))[0].window_months == 12
+
+
+# THE RECORDS
+def test_an_alert_is_recorded_once_per_day_and_again_for_a_longer_window(temp_db):
+    three = Breach('X', AlertKind.LOW, 3, 94.0, at('2026-06-15'), 95.0, date(2026, 5, 11))
+    assert sql.save_price_alert(three, datetime(2026, 6, 15, 10))
+    sql.mark_price_alert_sent(three, datetime(2026, 6, 15, 10, 1))
+    assert not sql.save_price_alert(three, datetime(2026, 6, 15, 10, 5))  # the same window again: not recorded
+    six = Breach('X', AlertKind.LOW, 6, 89.0, at('2026-06-15', 11), 90.0, date(2026, 3, 16))
+    assert sql.save_price_alert(six, datetime(2026, 6, 15, 11))  # a longer one: recorded, to be sent
+    assert [(b.window_months, sent) for b, sent in sql.query_price_alerts()] == [(6, None)]
+    next_day = Breach('X', AlertKind.LOW, 3, 93.0, at('2026-06-16'), 95.0, date(2026, 5, 11))
+    assert sql.save_price_alert(next_day, datetime(2026, 6, 16, 10))  # a new day starts afresh
+
+
+def test_the_monitor_switch_is_kept(temp_db):
+    assert not sql.query_alert_monitor_on()
+    sql.save_alert_monitor_on(True)
+    assert sql.query_alert_monitor_on()
+    sql.save_alert_monitor_on(False)
+    assert not sql.query_alert_monitor_on()
+
+
+# THE MONITOR
+def test_market_hours_and_next_opening():
+    zurich = MARKET_TIME_ZONE
+    assert market_open(datetime(2026, 6, 15, 9, 0, tzinfo=zurich))  # Monday
+    assert not market_open(datetime(2026, 6, 15, 17, 30, tzinfo=zurich))
+    assert not market_open(datetime(2026, 6, 13, 12, 0, tzinfo=zurich))  # Saturday
+    friday_evening = datetime(2026, 6, 12, 18, 0, tzinfo=zurich)
+    assert next_opening(friday_evening) == datetime(2026, 6, 15, 9, 0, tzinfo=zurich)
+    assert next_opening(datetime(2026, 6, 15, 7, 0, tzinfo=zurich)) == datetime(2026, 6, 15, 9, 0, tzinfo=zurich)
+
+
+class Fakes:
+    """Clock, prices, Telegram and keep-awake of a monitor under test."""
+
+    def __init__(self, now: datetime):
+        self.now = now.replace(tzinfo=MARKET_TIME_ZONE)
+        self.prices: dict = {}
+        self.sent: list[str] = []
+        self.awake: list[bool] = []
+        self.send_error: Exception | None = None
+
+    def notify(self, text: str):
+        if self.send_error is not None:
+            raise self.send_error
+        self.sent.append(text)
+
+    def keep_awake(self, on: bool) -> bool:
+        self.awake.append(on)
+        return True
+
+    def monitor(self) -> AlertMonitor:
+        return AlertMonitor(
+            now=lambda: self.now, prices=lambda tickers: self.prices, notify=self.notify, awake=self.keep_awake
+        )
+
+
+def store_closes(ticker: str, series: pd.Series, name: str = 'Test fund', currency: str = 'USD'):
+    instrument_id = sql.upsert_yahoo_instrument(ticker, {'name_short': name, 'currency': currency})
+    sql.save_yahoo_prices(instrument_id, pd.DataFrame({'close': series}))
+
+
+def test_the_monitor_polls_sends_and_keeps_the_computer_awake_only_when_on_and_open(temp_db):
+    store_closes('X', closes({'2026-03-16': 90.0}))
+    sql.add_to_watchlist('X')
+    fakes = Fakes(at('2026-06-15', 10))
+    monitor = fakes.monitor()
+    fakes.prices = {'X': (89.5, pd.Timestamp('2026-06-15 09:55', tz='Europe/Berlin'))}
+
+    monitor.step()  # off: nothing checked, sleep allowed, the status recorded (running)
+    assert fakes.awake == [] and fakes.sent == []
+    status = sql.query_alert_monitor_status()
+    assert status['seen_at'] == datetime(2026, 6, 15, 10) and not status['keeping_awake']
+
+    sql.save_alert_monitor_on(True)
+    monitor.step()
+    assert fakes.awake == [True] and sql.query_alert_monitor_status()['keeping_awake']
+    assert len(fakes.sent) == 1 and fakes.sent[0].startswith('X (Test fund): 12-month low')
+    assert '89.50 USD at 09:55' in fakes.sent[0]
+    assert sql.query_alert_monitor_status()['last_poll'] == datetime(2026, 6, 15, 10)
+
+    fakes.prices = {'X': (88.0, pd.Timestamp('2026-06-15 10:01', tz=MARKET_TIME_ZONE))}
+    fakes.now += SWITCH_CHECK
+    monitor.step()  # a minute later: no poll yet
+    assert monitor.status.last_poll == fakes.now - SWITCH_CHECK
+    fakes.now += POLL_EVERY
+    monitor.step()  # polled again: the same breach is not sent twice
+    assert monitor.status.last_poll == fakes.now and len(fakes.sent) == 1
+
+    fakes.now = fakes.now.replace(hour=17, minute=45)  # closed: sleep allowed
+    monitor.step()
+    assert fakes.awake == [True, False] and not sql.query_alert_monitor_status()['keeping_awake']
+
+    fakes.now = fakes.now.replace(hour=9, minute=5) + timedelta(days=1)
+    sql.save_alert_monitor_on(False)  # switched off: sleep allowed
+    monitor.step()
+    assert fakes.awake == [True, False]
+
+
+def test_switching_off_during_the_market_hours_lets_the_computer_sleep(temp_db):
+    sql.save_alert_monitor_on(True)
+    fakes = Fakes(at('2026-06-15', 10))
+    monitor = fakes.monitor()
+    monitor.step()
+    sql.save_alert_monitor_on(False)
+    fakes.now += SWITCH_CHECK
+    monitor.step()
+    assert fakes.awake == [True, False]
+
+
+def test_run_lets_the_computer_sleep_at_the_end(temp_db, monkeypatch):
+    import portfolio_manager.alerts.monitor as monitor_module
+
+    monkeypatch.setattr(monitor_module.clock, 'sleep', lambda seconds: None)
+    sql.save_alert_monitor_on(True)
+    fakes = Fakes(at('2026-06-15', 10))
+    fakes.monitor().run(passes=2)
+    assert fakes.awake == [True, False]
+
+
+def test_only_one_monitor_runs(tmp_path):
+    lock = str(tmp_path / 'monitor.lock')
+    with single_instance(lock):
+        with pytest.raises(AlreadyRunning), single_instance(lock):
+            pass
+    with single_instance(lock):  # released at the end
+        pass
+
+
+def test_the_monitor_counts_as_running_while_it_records_its_status():
+    seen = datetime(2026, 6, 15, 10)
+    assert monitor_running({'seen_at': seen}, seen + RUNNING_TIMEOUT)
+    assert not monitor_running({'seen_at': seen}, seen + RUNNING_TIMEOUT + timedelta(seconds=1))
+    assert not monitor_running(None, seen)
+
+
+def test_the_logon_task_script():
+    script = install_script()
+    assert 'tasks.py monitor-alerts' in script and 'pythonw.exe' in script
+    assert '-AtLogOn' in script and '-RunLevel Limited' in script and '[TimeSpan]::Zero' in script
+    assert '-AllowStartIfOnBatteries' in script and '-MultipleInstances IgnoreNew' in script
+    assert quoted("C:\\it's") == "'C:\\it''s'"
+
+
+def test_an_unsent_alert_is_sent_at_the_next_poll(temp_db):
+    store_closes('X', closes({}))
+    sql.add_to_watchlist('X')
+    sql.save_alert_monitor_on(True)
+    fakes = Fakes(at('2026-06-15', 10))
+    monitor = fakes.monitor()
+    fakes.prices = {'X': (101.0, pd.Timestamp('2026-06-15 10:00', tz=MARKET_TIME_ZONE))}
+    fakes.send_error = telegram.TelegramError('Telegram not reached')
+    monitor.step()
+    assert fakes.sent == [] and monitor.status.last_error == 'Alerts not sent: Telegram not reached'
+    fakes.send_error = None
+    fakes.now += SWITCH_CHECK
+    monitor.step()  # retried at the next poll only
+    assert fakes.sent == []
+    fakes.now += POLL_EVERY
+    monitor.step()
+    assert len(fakes.sent) == 1 and monitor.status.last_error is None
+    assert sql.query_price_alerts(unsent_only=True) == []
+
+
+def test_prices_of_an_earlier_day_are_skipped(temp_db):
+    # a US listing in the morning: its latest price is of yesterday's session
+    store_closes('X', closes({}))
+    sql.add_to_watchlist('X')
+    sql.save_alert_monitor_on(True)
+    fakes = Fakes(at('2026-06-15', 10))
+    fakes.prices = {'X': (50.0, pd.Timestamp('2026-06-12 15:59', tz='America/New_York'))}
+    monitor = fakes.monitor()
+    monitor.step()
+    assert fakes.sent == [] and monitor.status.prices == 0
+
+
+def test_a_listing_with_stale_closes_is_not_checked(temp_db):
+    # the stored closes stop in March: the windows would miss three months
+    store_closes('X', closes({}, end='2026-03-31'))
+    sql.add_to_watchlist('X')
+    sql.save_alert_monitor_on(True)
+    fakes = Fakes(at('2026-06-15', 10))
+    fakes.prices = {'X': (50.0, pd.Timestamp('2026-06-15 10:00', tz=MARKET_TIME_ZONE))}
+    monitor = fakes.monitor()
+    monitor.step()
+    assert fakes.sent == [] and monitor.status.stale == ('X',)
+
+
+def test_a_failed_download_is_reported_and_the_monitor_goes_on(temp_db):
+    sql.add_to_watchlist('X')
+    sql.save_alert_monitor_on(True)
+    fakes = Fakes(at('2026-06-15', 10))
+    monitor = fakes.monitor()
+
+    def fail(tickers):
+        raise ConnectionError('no network')
+
+    monitor._prices = fail
+    monitor.step()
+    assert sql.query_alert_monitor_status()['last_error'] == 'Prices not received: no network'
+
+
+def test_alert_message():
+    breach = Breach('IWDA.L', AlertKind.HIGH, 6, 101.234, at('2026-06-15', 14, 5), 100.0, date(2026, 2, 3))
+    assert alert_message(breach, 'iShares Core MSCI World', 'USD') == (
+        'IWDA.L (iShares Core MSCI World): 6-month high\n'
+        '101.23 USD at 14:05 on 15 Jun 2026; highest close 100.00 on 03 Feb 2026'
+    )
+
+
+# TELEGRAM, WITHOUT THE TOKEN
+def test_the_bot_token_is_hidden():
+    assert TOKEN not in hide_secrets(f'https://api.telegram.org/bot{TOKEN}/sendMessage')
+
+
+def test_telegram_errors_do_not_show_the_token(tmp_path, monkeypatch):
+    with pytest.raises(telegram.TelegramError, match='missing'):
+        telegram.send_message('hi', folder=str(tmp_path))
+    (tmp_path / telegram.TELEGRAM_FILE).write_text(f'{{"bot_token": "{TOKEN}", "chat_id": "42"}}')
+
+    def unreachable(url, **kwargs):
+        raise requests.ConnectionError(f'Max retries exceeded with url: {url}')
+
+    monkeypatch.setattr(telegram.requests, 'post', unreachable)
+    with pytest.raises(telegram.TelegramError) as error:
+        telegram.send_message('hi', folder=str(tmp_path))
+    assert TOKEN not in str(error.value) and 'Telegram not reached' in str(error.value)
+
+
+# THE ALERTS PAGE
+def test_watchlist_bands(temp_db):
+    store_closes('X', closes({'2026-05-11': 95.0, '2026-06-12': 99.0}))
+    store_closes('Y', closes({}, start='2026-02-02'))
+    sql.add_to_watchlist('X')
+    sql.add_to_watchlist('Y')
+    bands = watchlist_bands(date(2026, 6, 15)).set_index('ticker')
+    assert bands.loc['X', 'last_close'] == 99.0 and bands.loc['X', 'last_day'] == date(2026, 6, 12)
+    assert bands.loc['X', 'low_3m'] == 95.0 and bands.loc['X', 'high_12m'] == 100.0
+    assert bands.loc['Y', 'low_3m'] == 100.0 and pd.isna(bands.loc['Y', 'low_6m'])
+
+
+def test_the_alerts_page_is_drawn(temp_db):
+    from portfolio_manager.dashboard.alerts_page import build_content_alerts
+
+    store_closes('X', closes({}))
+    sql.add_to_watchlist('X')
+    sql.save_price_alert(
+        Breach('X', AlertKind.LOW, 3, 94.0, at('2026-06-15'), 95.0, date(2026, 5, 11)), datetime(2026, 6, 15, 10)
+    )
+    text = str(build_content_alerts())
+    assert 'Test fund' in text and '3-month low' in text and 'not yet' in text
+
+
+def test_the_setup_instructions_are_open_until_the_bot_is_configured(tmp_path, monkeypatch):
+    import portfolio_manager.dashboard.alerts_page as page
+
+    monkeypatch.setattr(page, 'telegram_configured', lambda: False)
+    assert page.setup_instructions().open
+    monkeypatch.setattr(page, 'telegram_configured', lambda: True)
+    assert not page.setup_instructions().open
+    assert not telegram.telegram_configured(folder=str(tmp_path))
+    (tmp_path / telegram.TELEGRAM_FILE).write_text('{}')
+    assert telegram.telegram_configured(folder=str(tmp_path))
+
+
+def test_the_monitor_label_and_status(temp_db):
+    from portfolio_manager.dashboard.alerts_page import build_content_alerts, monitor_label, status_text
+
+    assert monitor_label(False) == 'Monitor status: disabled' and monitor_label(True) == 'Monitor status: enabled'
+    assert status_text() == []  # disabled: no status lines
+    assert 'Monitor status: disabled' in str(build_content_alerts())
+    sql.save_alert_monitor_on(True)
+    assert 'The monitor is not running' in str(status_text()[0])  # it never recorded its status
+    now = datetime.now(MARKET_TIME_ZONE).replace(tzinfo=None)
+    status = {'keeping_awake': False, 'last_poll': None, 'prices': 0, 'stale': 'X,Y', 'last_error': None}
+    sql.save_alert_monitor_status({**status, 'seen_at': now})
+    lines = [str(line) for line in status_text()]
+    assert 'Markets' in lines[0] and 'X, Y' in lines[-1]
+    sql.save_alert_monitor_status({**status, 'seen_at': now - RUNNING_TIMEOUT - timedelta(minutes=1)})
+    assert 'The monitor is not running' in str(status_text()[0])
+    assert 'Monitor status: enabled' in str(build_content_alerts())

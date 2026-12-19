@@ -1,0 +1,314 @@
+"""Alerts page: the switch of the price alert monitor and its status, the watchlist with its 3, 6 and 12-month lows and
+highs, and the latest alerts.
+"""
+
+from datetime import date, datetime
+
+import dash_bootstrap_components as dbc
+import pandas as pd
+from dash import ALL, Input, Output, State, callback, ctx, dcc, html, no_update
+
+from portfolio_manager.alerts.monitor import (
+    MARKET_CLOSE,
+    MARKET_OPEN,
+    MARKET_TIME_ZONE,
+    MONITOR_COMMAND,
+    POLL_EVERY,
+    SWITCH_CHECK,
+    alert_message,
+    market_open,
+    monitor_running,
+    next_opening,
+)
+from portfolio_manager.alerts.rules import WINDOW_MONTHS
+from portfolio_manager.alerts.telegram import TELEGRAM_FILE, TelegramError, send_message, telegram_configured
+from portfolio_manager.alerts.watchlist import watch_listing, watchlist_bands
+from portfolio_manager.analytics.price_updates import user_download
+from portfolio_manager.storage.queries import (
+    query_alert_monitor_on,
+    query_alert_monitor_status,
+    query_price_alerts,
+    remove_from_watchlist,
+    save_alert_monitor_on,
+)
+from portfolio_manager.utils.logs import hide_secrets
+
+STATUS_REFRESH = 30_000  # milliseconds between two refreshes of the status and of the latest alerts
+LATEST_ALERTS = 20
+TEST_MESSAGE = 'Portfolio Manager: test message of the price alerts'
+
+
+def number(value) -> str:
+    """A price as text (empty if unknown)."""
+    return '' if value is None or pd.isna(value) else f'{value:,.2f}'
+
+
+def monitor_label(on: bool) -> str:
+    """The label left of the switch."""
+    return f'Monitor status: {"enabled" if on else "disabled"}'
+
+
+def status_text() -> list:
+    """What the enabled monitor is doing, as it recorded it, in a few lines (none while disabled)."""
+    if not query_alert_monitor_on():
+        return []
+    status = query_alert_monitor_status()
+    now = datetime.now(MARKET_TIME_ZONE)
+    if not monitor_running(status, now.replace(tzinfo=None)):
+        return [
+            html.Div(
+                [
+                    'The monitor is not running: it starts when you log in to Windows (scheduled task), or run ',
+                    html.Code(MONITOR_COMMAND),
+                    ' in the project folder.',
+                ],
+                className='text-danger',
+            )
+        ]
+    if market_open(now):
+        if status['keeping_awake']:
+            awake = 'the computer is kept awake'
+        else:
+            awake = f'the computer is kept awake from the next check (within {minutes(SWITCH_CHECK)})'
+        lines = [f'Markets open: prices checked every {minutes(POLL_EVERY)}, {awake}.']
+    else:
+        opening = f'{next_opening(now):%a %d %b at %H:%M}'
+        lines = [f'Markets closed: checks resume on {opening}; the computer may go into sleep mode.']
+    if status['last_poll'] is not None:
+        lines.append(f'Last check {status["last_poll"]:%a %d %b %H:%M}: {status["prices"]} prices of today.')
+    if status['stale']:
+        lines.append(f'Not checked, closes not up to date yet: {status["stale"].replace(",", ", ")}.')
+    if status['last_error']:
+        lines.append(f'Error: {status["last_error"]}')
+    return [html.Div(line, className='text-danger' if line.startswith('Error') else None) for line in lines]
+
+
+def minutes(duration) -> str:
+    """A duration in minutes, as text, e.g. '5 minutes'."""
+    count = int(duration.total_seconds() // 60)
+    return f'{count} minute' if count == 1 else f'{count} minutes'
+
+
+def watchlist_table() -> html.Table | html.Div:
+    """The listings of the watchlist, with their last close and each window's lowest and highest close."""
+    bands = watchlist_bands(date.today())
+    if bands.empty:
+        return html.Div('No instruments yet: add a Yahoo Finance ticker above.', className='text-muted')
+    windows = sorted(WINDOW_MONTHS)
+    header = html.Tr(
+        [html.Th(t) for t in ['Ticker', 'Name', 'Last close']]
+        + [html.Th(f'{m}-month low / high') for m in windows]
+        + [html.Th('')]
+    )
+    rows = []
+    for _, row in bands.iterrows():
+        last = f'{number(row["last_close"])} {row["currency"]}' if not pd.isna(row['last_close']) else ''
+        day = f' ({row["last_day"]:%d %b})' if not pd.isna(row['last_day']) else ''
+        cells = [html.Td(row['ticker']), html.Td(row['name']), html.Td(last + day)]
+        for months in windows:
+            low, high = row[f'low_{months}m'], row[f'high_{months}m']
+            cells.append(html.Td(f'{number(low)} / {number(high)}' if not pd.isna(low) else 'history too short'))
+        remove = dbc.Button('Remove', id={'type': 'alerts-remove', 'ticker': row['ticker']}, size='sm', color='link')
+        rows.append(html.Tr(cells + [html.Td(remove)]))
+    return html.Table([html.Thead(header), html.Tbody(rows)], className='metrics-table')
+
+
+def alerts_table() -> html.Table | html.Div:
+    """The latest alerts, from the latest, with when they were sent."""
+    alerts = query_price_alerts(limit=LATEST_ALERTS)
+    if not alerts:
+        return html.Div('No alerts yet.', className='text-muted')
+    header = html.Tr([html.Th('Alert'), html.Th('Sent')])
+    rows = [
+        html.Tr(
+            [
+                html.Td(alert_message(breach).replace('\n', ': ')),
+                html.Td(f'{sent:%d %b %H:%M}' if sent is not None else 'not yet'),
+            ]
+        )
+        for breach, sent in alerts
+    ]
+    return html.Table([html.Thead(header), html.Tbody(rows)], className='metrics-table')
+
+
+def setup_instructions() -> html.Details:
+    """How to create the Telegram bot and its settings file; open until the file exists."""
+    example = '{"bot_token": "123456789:AA...", "chat_id": "987654321"}'
+    steps = [
+        html.Li(
+            [
+                'In Telegram, open a chat with ',
+                html.B('@BotFather'),
+                ', send ',
+                html.Code('/newbot'),
+                ' and follow the steps (a name, then a username ending in "bot"). It replies with the bot token, e.g. ',
+                html.Code('123456789:AA...'),
+                ': keep it secret, it controls the bot.',
+            ]
+        ),
+        html.Li(
+            [
+                'Open the chat with your new bot (the t.me link in the reply of BotFather), press ',
+                html.B('Start'),
+                ' at the bottom, then send it any message, e.g. "hi".',
+            ]
+        ),
+        html.Li(
+            [
+                'In a browser, open ',
+                html.Code('https://api.telegram.org/bot<token>/getUpdates'),
+                ' with your token in place of <token>, and note the number after ',
+                html.Code('"chat":{"id":'),
+                ': your chat id. If the page shows only ',
+                html.Code('{"ok":true,"result":[]}'),
+                ', the bot has no message yet (Telegram keeps them 24 hours): send it another one and reload.',
+            ]
+        ),
+        html.Li(
+            [
+                'In the ',
+                html.Code('credentials'),
+                ' folder of the project, create the file ',
+                html.Code(TELEGRAM_FILE),
+                ' with your token and chat id:',
+                html.Pre(example, className='mt-1 mb-0'),
+            ]
+        ),
+        html.Li(['Press ', html.B('Send test message'), ': the message should arrive in the chat with the bot.']),
+    ]
+    configured = telegram_configured()
+    title = 'Setting up Telegram' + (' (done: the bot settings file exists)' if configured else '')
+    return html.Details(
+        [
+            html.Summary(html.B(title)),
+            html.Ol(steps, className='mt-2 mb-0'),
+            html.Div(  # aligned with the text of the steps
+                [
+                    dbc.Button('Send test message', id='alerts-test', color='secondary', size='sm'),
+                    html.Span(id='alerts-test-result', className='text-muted ms-3'),
+                ],
+                className='d-flex align-items-center mt-3 ps-4',
+            ),
+        ],
+        open=not configured,
+        className='mb-4',
+    )
+
+
+# DASHBOARD
+def build_content_alerts() -> html.Div:
+    """Layout of the Alerts page."""
+    windows = ', '.join(str(m) for m in sorted(WINDOW_MONTHS))
+    on = query_alert_monitor_on()
+    return html.Div(
+        dbc.Card(
+            dbc.CardBody(
+                [
+                    html.H4('Price alerts'),
+                    html.Div(
+                        f'A Telegram message when the price of an instrument of the watchlist reaches its lowest or '
+                        f'highest close of the last {windows} months (the longest window reached). Prices are checked '
+                        f'on weekdays from {MARKET_OPEN:%H:%M} to {MARKET_CLOSE:%H:%M} (Zurich time) by the monitor, '
+                        f'a background process of its own (the dashboard may be closed); meanwhile the computer is '
+                        f'kept awake.',
+                        className='text-muted mb-3',
+                    ),
+                    dbc.Row(
+                        [
+                            dbc.Col(
+                                html.Div(
+                                    [
+                                        html.Span(monitor_label(on), id='alerts-monitor-label', className='me-3'),
+                                        dbc.Switch(id='alerts-monitor-switch', value=on, className='mb-0'),
+                                    ],
+                                    className='d-flex align-items-center',
+                                ),
+                                width=3,
+                            ),
+                            dbc.Col(html.Div(status_text(), id='alerts-status'), width=9),
+                        ],
+                        className='mb-4',
+                    ),
+                    setup_instructions(),
+                    html.H5('Watchlist'),
+                    dbc.Row(
+                        [
+                            dbc.Col(
+                                dbc.Input(id='alerts-new-ticker', placeholder='Yahoo Finance ticker, e.g. IWDA.L'),
+                                width=3,
+                            ),
+                            dbc.Col(dbc.Button('Add', id='alerts-add', color='primary'), width='auto'),
+                            dbc.Col(html.Div(id='alerts-add-result', className='text-muted'), width=6),
+                        ],
+                        className='mb-2',
+                        align='center',
+                    ),
+                    loading_table('alerts-watchlist', watchlist_table()),
+                    html.H5('Latest alerts', className='mt-4'),
+                    html.Div(alerts_table(), id='alerts-latest'),
+                    dcc.Interval(id='alerts-refresh', interval=STATUS_REFRESH),
+                ]
+            ),
+            color='dark',
+        )
+    )
+
+
+def loading_table(component_id: str, table) -> dcc.Loading:
+    """A table with a spinner while it is redrawn."""
+    return dcc.Loading(html.Div(table, id=component_id), type='default')
+
+
+@callback(
+    Output('alerts-monitor-label', 'children'),
+    Output('alerts-status', 'children'),
+    Output('alerts-latest', 'children'),
+    Input('alerts-monitor-switch', 'value'),
+    Input('alerts-refresh', 'n_intervals'),
+    prevent_initial_call=True,
+)
+def update_monitor(on: bool, n_intervals) -> tuple[str, list, html.Table | html.Div]:
+    """Switch the monitor when the switch changes; refresh its status and the latest alerts."""
+    if ctx.triggered_id == 'alerts-monitor-switch' and bool(on) != query_alert_monitor_on():
+        save_alert_monitor_on(bool(on))  # the monitor acts on it within SWITCH_CHECK
+    return monitor_label(query_alert_monitor_on()), status_text(), alerts_table()
+
+
+@callback(
+    Output('alerts-watchlist', 'children'),
+    Output('alerts-add-result', 'children'),
+    Output('alerts-new-ticker', 'value'),
+    Input('alerts-add', 'n_clicks'),
+    Input('alerts-new-ticker', 'n_submit'),
+    Input({'type': 'alerts-remove', 'ticker': ALL}, 'n_clicks'),
+    State('alerts-new-ticker', 'value'),
+    prevent_initial_call=True,
+)
+def update_watchlist(n_add, n_submit, n_remove, ticker: str | None):
+    """Add the entered listing (its history downloaded first) or remove one, then redraw the watchlist."""
+    if not ctx.triggered or not ctx.triggered[0]['value']:  # a remove button just drawn, not clicked
+        return no_update, no_update, no_update
+    if isinstance(ctx.triggered_id, dict):
+        remove_from_watchlist(ctx.triggered_id['ticker'])
+        return watchlist_table(), f'{ctx.triggered_id["ticker"]} removed', no_update
+    with user_download():
+        error = watch_listing(ticker or '')
+    if error is not None:
+        return no_update, error, no_update
+    return watchlist_table(), f'{ticker.strip().upper()} added', ''
+
+
+@callback(
+    Output('alerts-test-result', 'children'),
+    Input('alerts-test', 'n_clicks'),
+    prevent_initial_call=True,
+)
+def send_test_message(n_clicks) -> str:
+    """Send a test message to the Telegram chat."""
+    try:
+        send_message(TEST_MESSAGE)
+    except TelegramError as e:
+        return str(e)
+    except Exception as e:  # e.g. an unreadable settings file
+        return hide_secrets(f'Not sent: {e}')
+    return f'Sent at {datetime.now():%H:%M:%S}'

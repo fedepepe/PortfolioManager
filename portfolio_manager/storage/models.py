@@ -435,6 +435,54 @@ class SaaInstrument(Base):
     position = Column(Integer, nullable=False)
 
 
+# Price alerts (see alerts/): the listings watched, the alerts found and the switch of the monitor
+class WatchlistEntry(Base):
+    """A listing whose price is watched for new highs and lows."""
+
+    __tablename__ = 'watchlist'
+    ticker = Column(String, primary_key=True)  # Yahoo Finance listing
+    added_at = Column(DateTime, nullable=False)
+
+
+class PriceAlert(Base):
+    """A price of a day at or beyond the lowest or highest close of a window before the day (the longest window
+    reached that day), and when it was sent.
+    """
+
+    __tablename__ = 'price_alerts'
+    ticker = Column(String, primary_key=True)
+    day = Column(Date, primary_key=True)
+    kind = Column(String, primary_key=True)  # low or high
+    window_months = Column(Integer, nullable=False)
+    price = Column(Float, nullable=False)
+    price_at = Column(DateTime, nullable=False)  # time of the price (market time zone, without zone)
+    extreme = Column(Float, nullable=False)  # lowest or highest close of the window
+    extreme_day = Column(Date, nullable=False)
+    detected_at = Column(DateTime, nullable=False)
+    sent_at = Column(DateTime)  # None: not sent yet
+
+
+class AlertSetting(Base):
+    """The switch of the price alert monitor (one row)."""
+
+    __tablename__ = 'alert_settings'
+    id = Column(Integer, primary_key=True)
+    monitor_on = Column(Boolean, nullable=False)
+
+
+class AlertMonitorStatus(Base):
+    """What the price alert monitor (its own process, see alerts/monitor.py) did last (one row), for the Alerts page."""
+
+    __tablename__ = 'alert_monitor_status'
+    id = Column(Integer, primary_key=True)
+    seen_at = Column(DateTime, nullable=False)  # end of its last pass (market time, without zone): it is running
+    keeping_awake = Column(Boolean, nullable=False)
+    last_poll = Column(DateTime)
+    prices = Column(Integer, nullable=False)  # prices of today received at the last poll
+    stale = Column(String, nullable=False)  # listings not checked at the last poll (closes not up to date), comma list
+    last_error = Column(String)  # of the last poll or sending (None: they succeeded)
+
+
 def init_db():
     """Create the database file, its missing tables and indexes, upgrade an older schema and add the default settings
     of new accounts (called once at start-up).

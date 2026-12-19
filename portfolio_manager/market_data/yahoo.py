@@ -1,9 +1,10 @@
-"""Yahoo Finance: search, instrument information and price history."""
+"""Yahoo Finance: search, instrument information, price history and the latest intraday prices."""
 
 import time
 from enum import Enum
 from typing import NamedTuple
 
+import pandas as pd
 import requests
 import yfinance as yf
 from curl_cffi.requests.exceptions import DNSError, HTTPError, Timeout
@@ -80,3 +81,32 @@ def get_ticker_info(ticker: str) -> yf.Ticker.info:
             return yf.Ticker(ticker).info
         except (HTTPError, DNSError, Timeout):
             time.sleep(0.5)
+
+
+def latest_prices(tickers: list[str]) -> dict[str, tuple[float, pd.Timestamp]]:
+    """The latest price of each listing and its time (in the time zone of its exchange): the last close of the
+    1-minute bars of its latest trading day (Yahoo delays some exchanges by 15 minutes); one download for all.
+    Listings without a price are left out.
+    """
+    if not tickers:
+        return {}
+    bars = yf.download(
+        tickers, period='1d', interval='1m', auto_adjust=False, group_by='ticker', progress=False, threads=False
+    )
+    return last_prices(bars, tickers)
+
+
+def last_prices(bars: pd.DataFrame, tickers: list[str]) -> dict[str, tuple[float, pd.Timestamp]]:
+    """The last close of each listing in intraday bars (columns: ticker and field, or field only for one listing)."""
+    prices = {}
+    for ticker in tickers:
+        if isinstance(bars.columns, pd.MultiIndex):
+            if ticker not in bars.columns.get_level_values(0):
+                continue
+            close = bars[ticker]['Close']
+        else:
+            close = bars['Close']
+        close = close.dropna()
+        if not close.empty:
+            prices[ticker] = (float(close.iloc[-1]), close.index[-1])
+    return prices

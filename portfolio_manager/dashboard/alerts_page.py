@@ -24,6 +24,7 @@ from portfolio_manager.alerts.rules import WINDOW_MONTHS
 from portfolio_manager.alerts.telegram import TELEGRAM_FILE, TelegramError, send_message, telegram_configured
 from portfolio_manager.alerts.watchlist import portfolio_instruments, watch_listing, watchlist_bands
 from portfolio_manager.analytics.price_updates import user_download
+from portfolio_manager.config.accounts import list_accounts
 from portfolio_manager.storage.queries import (
     query_alert_monitor_on,
     query_alert_monitor_status,
@@ -37,6 +38,8 @@ from portfolio_manager.utils.logs import hide_secrets
 STATUS_REFRESH = 30_000  # milliseconds between two refreshes of the status and of the latest alerts
 LATEST_ALERTS = 20
 TEST_MESSAGE = 'Portfolio Manager: test message of the price alerts'
+OWN_CURRENCY = 'own'  # value of the currency choice: the listing's own currency
+DEFAULT_CURRENCY = 'CHF'  # of a typed listing, if an account has it
 
 
 def number(value) -> str:
@@ -91,60 +94,83 @@ def minutes(duration) -> str:
 
 
 def watchlist_table() -> html.Table | html.Div:
-    """The listings of the watchlist, with their last close and each window's lowest and highest close."""
+    """The entries of the watchlist (a listing in the currency of its alerts), with their last close and each window's
+    lowest and highest close in that currency.
+    """
     bands = watchlist_bands(date.today())
     if bands.empty:
         return html.Div('No instruments yet: add a Yahoo Finance ticker above.', className='text-muted')
     windows = sorted(WINDOW_MONTHS)
     header = html.Tr(
-        [html.Th(t) for t in ['Ticker', 'Name', 'Last close']]
+        [html.Th(t) for t in ['Ticker', 'Name', 'Alerts in', 'Last close']]
         + [html.Th(f'{m}-month low / high') for m in windows]
         + [html.Th('')]
     )
     rows = []
     for _, row in bands.iterrows():
-        last = f'{number(row["last_close"])} {row["currency"]}' if not pd.isna(row['last_close']) else ''
+        last = number(row['last_close']) if not pd.isna(row['last_close']) else ''
         day = f' ({row["last_day"]:%d %b})' if not pd.isna(row['last_day']) else ''
-        cells = [html.Td(row['ticker']), html.Td(row['name']), html.Td(last + day)]
+        quoted = row['listing_currency']
+        currency = row['currency'] + (f' (quoted in {quoted})' if quoted and quoted != row['currency'] else '')
+        cells = [html.Td(row['ticker']), html.Td(row['name']), html.Td(currency), html.Td(last + day)]
         for months in windows:
             low, high = row[f'low_{months}m'], row[f'high_{months}m']
             cells.append(html.Td(f'{number(low)} / {number(high)}' if not pd.isna(low) else 'history too short'))
-        remove = dbc.Button('Remove', id={'type': 'alerts-remove', 'ticker': row['ticker']}, size='sm', color='link')
-        rows.append(html.Tr(cells + [html.Td(remove)]))
+        button_id = {'type': 'alerts-remove', 'ticker': row['ticker'], 'currency': row['currency']}
+        rows.append(html.Tr(cells + [html.Td(dbc.Button('Remove', id=button_id, size='sm', color='link'))]))
     return html.Table([html.Thead(header), html.Tbody(rows)], className='metrics-table')
 
 
+def missing_entries(instruments: pd.DataFrame, watched: set) -> pd.Series:
+    """The watchlist entries (listing, currency) each portfolio instrument still misses."""
+    return pd.Series(
+        [
+            [(t, c) for c in currencies if (t, c) not in watched] if t else []
+            for t, currencies in zip(instruments['ticker'], instruments['currencies'], strict=True)
+        ],
+        index=instruments.index,
+        dtype=object,
+    )
+
+
 def portfolio_table() -> html.Div:
-    """The instruments of the portfolios (held, then formerly held), each with an Add button if it has a Yahoo
-    Finance listing not in the watchlist yet; above them, the buttons adding every held one, or all of them.
+    """The instruments of the portfolios (held, then formerly held), with the currencies of their alerts (the base
+    currencies of the accounts holding them) and an Add button while the watchlist misses one; above them, the buttons
+    adding every held one, or all of them.
     """
     instruments = portfolio_instruments()
     if instruments.empty:
         return html.Div('No instruments in the portfolios yet.', className='text-muted')
-    watched = set(query_watchlist())
-    header = html.Tr([html.Th(t) for t in ['Symbol', 'Name', 'Yahoo listing', 'Held in', 'Formerly in', '']])
+    missing = missing_entries(instruments, set(query_watchlist()))
+    header = html.Tr(
+        [html.Th(t) for t in ['Symbol', 'Name', 'Yahoo listing', 'Held in', 'Formerly in', 'Alerts in', '']]
+    )
     rows = []
-    for _, row in instruments.iterrows():
+    for index, row in instruments.iterrows():
         ticker = row['ticker']
         if not ticker:
             action = html.Span('no Yahoo listing', className='text-muted')
-        elif ticker in watched:
+        elif not missing[index]:
             action = html.Span('✓ in the watchlist', className='text-success')
         else:
-            action = dbc.Button('Add', id={'type': 'alerts-watch', 'ticker': ticker}, size='sm', color='link')
-        cells = [row['symbol'], row['name'], ticker, ', '.join(row['held_in']), ', '.join(row['formerly_in'])]
+            currencies = ','.join(c for _, c in missing[index])
+            button_id = {'type': 'alerts-watch', 'ticker': ticker, 'currencies': currencies}
+            action = dbc.Button('Add', id=button_id, size='sm', color='link')
+        cells = [
+            row['symbol'], row['name'], ticker, ', '.join(row['held_in']), ', '.join(row['formerly_in']),
+            ', '.join(row['currencies']),
+        ]  # fmt: skip
         rows.append(html.Tr([html.Td(c) for c in cells] + [html.Td(action)]))
-    missing = instruments['ticker'].ne('') & ~instruments['ticker'].isin(watched)
-    held_missing = missing & instruments['held_in'].map(bool)
+    held = instruments['held_in'].map(bool)
+    count_held, count_all = int(missing[held].map(len).sum()), int(missing.map(len).sum())
     buttons = html.Div(
         [
             dbc.Button(
-                f'Add all held ({held_missing.sum()})', id='alerts-watch-held', size='sm', color='secondary',
-                disabled=not held_missing.any(), className='me-2',
+                f'Add all held ({count_held})', id='alerts-watch-held', size='sm', color='secondary',
+                disabled=not count_held, className='me-2',
             ),
             dbc.Button(
-                f'Add all ({missing.sum()})', id='alerts-watch-all', size='sm', color='secondary',
-                disabled=not missing.any(),
+                f'Add all ({count_all})', id='alerts-watch-all', size='sm', color='secondary', disabled=not count_all
             ),
         ],
         className='mb-2',
@@ -152,15 +178,26 @@ def portfolio_table() -> html.Div:
     return html.Div([buttons, html.Table([html.Thead(header), html.Tbody(rows)], className='metrics-table')])
 
 
-def portfolio_tickers(held_only: bool) -> list[str]:
-    """The Yahoo Finance listings of the portfolio instruments not in the watchlist yet (held only, or all)."""
+def portfolio_entries(held_only: bool) -> list[tuple[str, str]]:
+    """The watchlist entries (listing, currency) the portfolio instruments still miss (held only, or all)."""
     instruments = portfolio_instruments()
     if instruments.empty:
         return []
     if held_only:
         instruments = instruments[instruments['held_in'].map(bool)]
-    watched = set(query_watchlist())
-    return [t for t in instruments['ticker'] if t and t not in watched]
+    return [entry for entries in missing_entries(instruments, set(query_watchlist())) for entry in entries]
+
+
+def currency_options() -> list[dict]:
+    """The currencies a typed listing can be watched in: the base currencies of the accounts, or its own."""
+    currencies = sorted({a.currency for a in list_accounts() if a.currency is not None})
+    return [{'label': c, 'value': c} for c in currencies] + [{'label': 'its own currency', 'value': OWN_CURRENCY}]
+
+
+def default_currency(options: list[dict]) -> str:
+    """The currency offered first for a typed listing: DEFAULT_CURRENCY if an account has it, else the first one."""
+    values = [o['value'] for o in options]
+    return DEFAULT_CURRENCY if DEFAULT_CURRENCY in values else values[0]
 
 
 def alerts_table() -> html.Table | html.Div:
@@ -287,6 +324,19 @@ def build_content_alerts() -> html.Div:
                                 dbc.Input(id='alerts-new-ticker', placeholder='Yahoo Finance ticker, e.g. IWDA.L'),
                                 width=3,
                             ),
+                            dbc.Col(
+                                dbc.InputGroup(
+                                    [
+                                        dbc.InputGroupText('alerts in'),
+                                        dbc.Select(
+                                            id='alerts-new-currency',
+                                            options=currency_options(),
+                                            value=default_currency(currency_options()),
+                                        ),
+                                    ]
+                                ),
+                                width=3,
+                            ),
                             dbc.Col(dbc.Button('Add', id='alerts-add', color='primary'), width='auto'),
                             dbc.Col(html.Div(id='alerts-add-result', className='text-muted'), width=6),
                         ],
@@ -348,9 +398,10 @@ def update_monitor(on: bool, n_intervals) -> tuple[str, list, html.Table | html.
     Input('alerts-watch-held', 'n_clicks'),
     Input('alerts-watch-all', 'n_clicks'),
     State('alerts-new-ticker', 'value'),
+    State('alerts-new-currency', 'value'),
     prevent_initial_call=True,
 )
-def update_watchlist(n_add, n_submit, n_remove, n_watch, n_held, n_all, ticker: str | None):
+def update_watchlist(n_add, n_submit, n_remove, n_watch, n_held, n_all, ticker: str | None, currency: str | None):
     """Add the entered listing or portfolio listings (their history downloaded first) or remove one, then redraw the
     watchlist and the portfolio instruments.
     """
@@ -358,23 +409,24 @@ def update_watchlist(n_add, n_submit, n_remove, n_watch, n_held, n_all, ticker: 
         return no_update, no_update, no_update, no_update
     trigger = ctx.triggered_id
     if isinstance(trigger, dict) and trigger['type'] == 'alerts-remove':
-        remove_from_watchlist(trigger['ticker'])
-        return watchlist_table(), portfolio_table(), f'{trigger["ticker"]} removed', no_update
+        remove_from_watchlist(trigger['ticker'], trigger['currency'])
+        return watchlist_table(), portfolio_table(), f'{trigger["ticker"]} ({trigger["currency"]}) removed', no_update
     if isinstance(trigger, dict) or trigger in ('alerts-watch-held', 'alerts-watch-all'):
         if isinstance(trigger, dict):
-            tickers = [trigger['ticker']]
+            entries = [(trigger['ticker'], c) for c in trigger['currencies'].split(',')]
         else:
-            tickers = portfolio_tickers(held_only=trigger == 'alerts-watch-held')
+            entries = portfolio_entries(held_only=trigger == 'alerts-watch-held')
         with user_download():
-            errors = [e for e in (watch_listing(t) for t in tickers) if e is not None]
-        added = len(tickers) - len(errors)
+            errors = [e for e in (watch_listing(t, c) for t, c in entries) if e is not None]
+        added = len(entries) - len(errors)
         parts = errors
         if added:
-            parts = [f'{tickers[0]} added' if len(tickers) == 1 else f'{added} added', *errors]
+            first = f'{entries[0][0]} ({entries[0][1]}) added'
+            parts = [first if len(entries) == 1 else f'{added} added', *errors]
         message = '; '.join(parts)
         return watchlist_table(), portfolio_table(), message, no_update
     with user_download():
-        error = watch_listing(ticker or '')
+        error = watch_listing(ticker or '', None if currency in (None, OWN_CURRENCY) else currency)
     if error is not None:
         return no_update, no_update, error, no_update
     return watchlist_table(), portfolio_table(), f'{ticker.strip().upper()} added', ''

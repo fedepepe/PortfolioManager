@@ -1003,24 +1003,27 @@ def _delete_allocation(session: Session, account_name: str, name: str):
     session.execute(delete(SaaAllocation).where(SaaAllocation.account == account_name, SaaAllocation.name == name))
 
 
-def query_watchlist() -> list[str]:
-    """The listings of the watchlist, in the order they were added."""
+def query_watchlist() -> list[tuple[str, str]]:
+    """The entries of the watchlist (listing, currency of the alerts), in the order they were added."""
+    stmt = select(WatchlistEntry.ticker, WatchlistEntry.currency).order_by(WatchlistEntry.added_at)
     with SessionLocal() as session:
-        return list(session.scalars(select(WatchlistEntry.ticker).order_by(WatchlistEntry.added_at)))
+        return [(ticker, currency) for ticker, currency in session.execute(stmt).all()]
 
 
-def add_to_watchlist(ticker: str):
-    """Add a listing to the watchlist (already in it: nothing happens)."""
-    stmt = sqlite_insert(WatchlistEntry).values(ticker=ticker, added_at=datetime.now()).on_conflict_do_nothing()
+def add_to_watchlist(ticker: str, currency: str):
+    """Watch a listing in a currency (already watched in it: nothing happens)."""
+    stmt = sqlite_insert(WatchlistEntry).values(ticker=ticker, currency=currency, added_at=datetime.now())
     with SessionLocal() as session:
-        session.execute(stmt)
+        session.execute(stmt.on_conflict_do_nothing())
         session.commit()
 
 
-def remove_from_watchlist(ticker: str):
-    """Remove a listing from the watchlist (its alerts are kept)."""
+def remove_from_watchlist(ticker: str, currency: str):
+    """Stop watching a listing in a currency (its alerts are kept)."""
     with SessionLocal() as session:
-        session.execute(delete(WatchlistEntry).where(WatchlistEntry.ticker == ticker))
+        session.execute(
+            delete(WatchlistEntry).where(WatchlistEntry.ticker == ticker, WatchlistEntry.currency == currency)
+        )
         session.commit()
 
 
@@ -1045,11 +1048,12 @@ def save_price_alert(breach: Breach, detected_at: datetime) -> bool:
     recorded (new, or for a longer window: to be sent, again).
     """
     with SessionLocal() as session:
-        existing = session.get(PriceAlert, (breach.ticker, breach.day, breach.kind.value))
+        existing = session.get(PriceAlert, (breach.ticker, breach.currency, breach.day, breach.kind.value))
         if existing is not None and existing.window_months >= breach.window_months:
             return False
         row = {
             'ticker': breach.ticker,
+            'currency': breach.currency,
             'day': breach.day,
             'kind': breach.kind.value,
             'window_months': breach.window_months,
@@ -1059,9 +1063,12 @@ def save_price_alert(breach: Breach, detected_at: datetime) -> bool:
             'extreme_day': breach.extreme_day,
             'detected_at': detected_at,
             'sent_at': None,
+            'listing_price': breach.listing_price,
+            'listing_currency': breach.listing_currency or None,
         }
         stmt = sqlite_insert(PriceAlert).values(**row)
-        stmt = stmt.on_conflict_do_update(index_elements=[PriceAlert.ticker, PriceAlert.day, PriceAlert.kind], set_=row)
+        key = [PriceAlert.ticker, PriceAlert.currency, PriceAlert.day, PriceAlert.kind]
+        stmt = stmt.on_conflict_do_update(index_elements=key, set_=row)
         session.execute(stmt)
         session.commit()
     return True
@@ -1082,7 +1089,18 @@ def query_price_alerts(unsent_only: bool = False, limit: int | None = None) -> l
         rows = session.scalars(stmt).all()
     return [
         (
-            Breach(r.ticker, AlertKind(r.kind), r.window_months, r.price, r.price_at, r.extreme, r.extreme_day),
+            Breach(
+                r.ticker,
+                AlertKind(r.kind),
+                r.window_months,
+                r.price,
+                r.price_at,
+                r.extreme,
+                r.extreme_day,
+                r.currency,
+                r.listing_price,
+                r.listing_currency or '',
+            ),  # fmt: skip
             r.sent_at,
         )
         for r in rows
@@ -1092,7 +1110,7 @@ def query_price_alerts(unsent_only: bool = False, limit: int | None = None) -> l
 def mark_price_alert_sent(breach: Breach, sent_at: datetime):
     """Record when an alert was sent."""
     with SessionLocal() as session:
-        alert = session.get(PriceAlert, (breach.ticker, breach.day, breach.kind.value))
+        alert = session.get(PriceAlert, (breach.ticker, breach.currency, breach.day, breach.kind.value))
         if alert is not None:
             alert.sent_at = sent_at
             session.commit()

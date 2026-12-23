@@ -19,9 +19,11 @@ from zoneinfo import ZoneInfo
 
 import pandas as pd
 
+from portfolio_manager.alerts.currency import conversion, converted_closes
 from portfolio_manager.alerts.rules import WINDOW_MONTHS, AlertKind, Breach, breaches
 from portfolio_manager.alerts.telegram import send_message
 from portfolio_manager.config.settings import DATA_DIR
+from portfolio_manager.market_data.history import listing_currencies
 from portfolio_manager.market_data.yahoo import latest_prices
 from portfolio_manager.storage.queries import (
     mark_price_alert_sent,
@@ -69,15 +71,20 @@ def next_opening(now: datetime) -> datetime:
     return datetime.combine(day, MARKET_OPEN, tzinfo=now.tzinfo)
 
 
-def alert_message(breach: Breach, name: str | None = None, currency: str | None = None) -> str:
-    """The text of an alert, e.g. 'IWDA.L (iShares Core MSCI World): 12-month low ...'."""
+def alert_message(breach: Breach, name: str | None = None) -> str:
+    """The text of an alert, e.g. 'IWDA.L (iShares Core MSCI World): 12-month low in CHF ...', with the listing's
+    own price when the alert is in another currency.
+    """
     label = f'{breach.ticker} ({name})' if name else breach.ticker
     extreme = 'lowest' if breach.kind == AlertKind.LOW else 'highest'
-    unit = f' {currency}' if currency else ''
+    unit = f' {breach.currency}' if breach.currency else ''
+    own = ''
+    if breach.listing_price is not None:
+        own = f' ({breach.listing_price:,.2f} {breach.listing_currency})'
     return (
-        f'{label}: {breach.window_months}-month {breach.kind.value}\n'
-        f'{breach.price:,.2f}{unit} at {breach.price_at:%H:%M} on {breach.price_at:%d %b %Y}; '
-        f'{extreme} close {breach.extreme:,.2f} on {breach.extreme_day:%d %b %Y}'
+        f'{label}: {breach.window_months}-month {breach.kind.value}{" in " + breach.currency if unit else ""}\n'
+        f'{breach.price:,.2f}{unit}{own} at {breach.price_at:%H:%M} on {breach.price_at:%d %b %Y}; '
+        f'{extreme} close {breach.extreme:,.2f}{unit} on {breach.extreme_day:%d %b %Y}'
     )
 
 
@@ -162,32 +169,53 @@ class AlertMonitor:
         logger.info('Price alerts: %s', 'keeping the computer awake' if self._keeping_awake else 'sleep allowed')
 
     def poll(self, now: datetime) -> str | None:
-        """Record the breaches of the latest prices of the watchlist; returns the error, if any."""
-        tickers = query_watchlist()
-        if not tickers:
+        """Record the breaches of the latest prices of the watchlist, each entry in its currency (alerts.currency);
+        returns the error, if any.
+        """
+        entries = query_watchlist()
+        if not entries:
             self.status = replace(self.status, last_poll=now, prices=0)
             return None
+        tickers = sorted({ticker for ticker, _ in entries})
+        currencies = listing_currencies(tickers)
+        conversions = {(t, c): conversion(currencies[t], c) for t, c in entries if t in currencies}
+        pairs = sorted({pair for pair, _ in conversions.values() if pair is not None})
         try:
-            prices = self._prices(tickers)
+            prices = self._prices(tickers + pairs)
         except Exception as e:
             logger.warning('Price alerts: prices not received: %s', e)
             self.status = replace(self.status, last_poll=now, prices=0)
             return hide_secrets(f'Prices not received: {e}')
         start = (pd.Timestamp(now.date()) - pd.DateOffset(months=max(WINDOW_MONTHS), days=7)).date()
-        closes = query_yahoo_prices(tickers, start=start, columns=['close'])
+        closes = query_yahoo_prices(tickers + pairs, start=start, columns=['close'])
+        today = pd.Timestamp(now.date())
+        earlier = {t: s[s.index < today] for t, s in ((t, _closes_of(closes, t)) for t in tickers + pairs)}
+        fresh = {t for t, s in earlier.items() if not s.empty and s.index[-1] >= today - MAX_CLOSE_AGE}
         received, stale = 0, []
-        for ticker, (price, at) in prices.items():
-            at = pd.Timestamp(at)
-            price_at = (at.tz_convert(MARKET_TIME_ZONE) if at.tz is not None else at).tz_localize(None)
+        for ticker, currency in entries:
+            if ticker not in prices:
+                continue
+            price, at = prices[ticker]
+            price_at = _market_time(at)
             if price_at.date() != now.date():  # not traded today yet (e.g. a US listing in the morning)
                 continue
             received += 1
-            ticker_closes = closes.loc[closes['ticker'] == ticker].set_index('date')['close'].dropna()
-            earlier = ticker_closes[ticker_closes.index < pd.Timestamp(now.date())]
-            if earlier.empty or earlier.index[-1] < pd.Timestamp(now.date() - MAX_CLOSE_AGE):
-                stale.append(ticker)
+            if (ticker, currency) not in conversions:  # currency of the listing unknown
+                stale.append(f'{ticker} ({currency})')
                 continue
-            for breach in breaches(ticker, ticker_closes, price, price_at.to_pydatetime()):
+            pair, factor = conversions[(ticker, currency)]
+            if ticker not in fresh or (pair is not None and pair not in fresh):
+                stale.append(f'{ticker} ({currency})')
+                continue
+            rate = 1.0
+            if pair is not None:  # today's rate, otherwise the last close
+                pair_price = prices.get(pair)
+                live = pair_price is not None and _market_time(pair_price[1]).date() == now.date()
+                rate = pair_price[0] if live else float(earlier[pair].iloc[-1])
+            series = converted_closes(earlier[ticker], factor, earlier[pair] if pair is not None else None)
+            for breach in breaches(ticker, series, price * factor * rate, price_at.to_pydatetime(), currency):
+                if pair is not None or factor != 1.0:
+                    breach = replace(breach, listing_price=float(price), listing_currency=currencies[ticker])
                 if save_price_alert(breach, detected_at=now.replace(tzinfo=None)):
                     logger.info('Price alert: %s', alert_message(breach).replace('\n', ', '))
         self.status = replace(self.status, last_poll=now, prices=received, stale=tuple(stale))
@@ -202,14 +230,23 @@ class AlertMonitor:
         for breach, _ in unsent:
             row = info.loc[breach.ticker] if breach.ticker in info.index else pd.Series(dtype=object)
             name = next((n for n in (row.get('name_short'), row.get('name_long')) if isinstance(n, str) and n), None)
-            currency = row.get('currency') if isinstance(row.get('currency'), str) else None
             try:
-                self._notify(alert_message(breach, name, currency))
+                self._notify(alert_message(breach, name))
             except Exception as e:
                 logger.warning('Price alerts: not sent: %s', hide_secrets(str(e)))
                 return hide_secrets(f'Alerts not sent: {e}')
             mark_price_alert_sent(breach, sent_at=self._now().replace(tzinfo=None))
         return None
+
+
+def _closes_of(closes: pd.DataFrame, ticker: str) -> pd.Series:
+    return closes.loc[closes['ticker'] == ticker].set_index('date')['close'].dropna()
+
+
+def _market_time(at) -> pd.Timestamp:
+    """A time of a price in the market time zone, without zone."""
+    at = pd.Timestamp(at)
+    return (at.tz_convert(MARKET_TIME_ZONE) if at.tz is not None else at).tz_localize(None)
 
 
 def run_alert_monitor():

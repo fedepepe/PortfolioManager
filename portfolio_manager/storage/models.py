@@ -450,10 +450,13 @@ class IbkrFlexReport(Base):
 
 # Price alerts (see alerts/): the listings watched, the alerts found and the switch of the monitor
 class WatchlistEntry(Base):
-    """A listing whose price is watched for new highs and lows."""
+    """A listing whose price is watched for new highs and lows, in a currency (e.g. the base currency of a portfolio
+    holding it): a listing may be watched in several.
+    """
 
     __tablename__ = 'watchlist'
     ticker = Column(String, primary_key=True)  # Yahoo Finance listing
+    currency = Column(String, primary_key=True)  # of the prices compared
     added_at = Column(DateTime, nullable=False)
 
 
@@ -464,6 +467,7 @@ class PriceAlert(Base):
 
     __tablename__ = 'price_alerts'
     ticker = Column(String, primary_key=True)
+    currency = Column(String, primary_key=True)  # of the price and the extreme (see WatchlistEntry)
     day = Column(Date, primary_key=True)
     kind = Column(String, primary_key=True)  # low or high
     window_months = Column(Integer, nullable=False)
@@ -473,6 +477,8 @@ class PriceAlert(Base):
     extreme_day = Column(Date, nullable=False)
     detected_at = Column(DateTime, nullable=False)
     sent_at = Column(DateTime)  # None: not sent yet
+    listing_price = Column(Float)  # the price in the listing's currency, if it is another one
+    listing_currency = Column(String)
 
 
 class AlertSetting(Base):

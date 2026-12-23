@@ -20,7 +20,15 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from portfolio_manager.config.accounts import attach_default_benchmark, list_accounts
 from portfolio_manager.config.markets import DEFAULT_MARKET_INSTRUMENTS
 from portfolio_manager.config.taa import DEFAULT_RATE_SERIES, DEFAULT_TAA_INSTRUMENTS
-from portfolio_manager.storage.models import BrokerAccount, CurrencyPair, Product, SchemaVersion, YahooInstrument
+from portfolio_manager.storage.models import (
+    BrokerAccount,
+    CurrencyPair,
+    PriceAlert,
+    Product,
+    SchemaVersion,
+    WatchlistEntry,
+    YahooInstrument,
+)
 from portfolio_manager.storage.queries import (
     query_market_instruments,
     query_rate_series,
@@ -167,6 +175,40 @@ def _etf_sub_classes(connection: Connection):
             connection.execute(text(f'ALTER TABLE etf_classes ADD COLUMN {column} {kind}'))
 
 
+def _alerts_by_currency(connection: Connection):
+    # version 10: the watchlist and the price alerts by currency (the alerts of a listing may be computed in several,
+    # e.g. the base currencies of the portfolios holding it): the entries and alerts saved before keep the currency of
+    # their listing (the one their prices were compared in)
+    from portfolio_manager.market_data.history import major_currency
+
+    fixes = dict(connection.execute(text('SELECT ticker, currency FROM yahoo_currency_fixes')).all())
+    reported = dict(connection.execute(text('SELECT ticker, currency FROM yahoo_instruments')).all())
+
+    def listing_currency(ticker: str) -> str:
+        currency = fixes.get(ticker) or reported.get(ticker)
+        return major_currency(currency)[0] if currency else ''
+
+    entries = connection.execute(text('SELECT ticker, added_at FROM watchlist')).all()
+    connection.execute(text('DROP TABLE watchlist'))
+    WatchlistEntry.__table__.create(connection)
+    for ticker, added_at in entries:
+        connection.execute(
+            text('INSERT INTO watchlist (ticker, currency, added_at) VALUES (:t, :c, :a)'),
+            {'t': ticker, 'c': listing_currency(ticker), 'a': added_at},
+        )
+    columns = ['ticker', 'day', 'kind', 'window_months', 'price', 'price_at', 'extreme', 'extreme_day',
+               'detected_at', 'sent_at']  # fmt: skip
+    alerts = connection.execute(text(f'SELECT {", ".join(columns)} FROM price_alerts')).mappings().all()
+    connection.execute(text('DROP TABLE price_alerts'))
+    PriceAlert.__table__.create(connection)
+    insert = text(
+        f'INSERT INTO price_alerts ({", ".join(columns)}, currency) '
+        f'VALUES ({", ".join(":" + c for c in columns)}, :currency)'
+    )
+    for alert in alerts:
+        connection.execute(insert, {**alert, 'currency': listing_currency(alert['ticker'])})
+
+
 # version -> step upgrading the database from the previous version
 UPGRADE_STEPS: dict[int, Callable[[Connection], None]] = {
     2: _accounts_from_code,
@@ -177,6 +219,7 @@ UPGRADE_STEPS: dict[int, Callable[[Connection], None]] = {
     7: _mapping_isin,
     8: _no_yahoo_isin,
     9: _etf_sub_classes,
+    10: _alerts_by_currency,
 }
 # steps that free much space: the database file is compacted after them
 COMPACT_AFTER = {4}

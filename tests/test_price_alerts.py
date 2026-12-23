@@ -141,7 +141,7 @@ def store_closes(ticker: str, series: pd.Series, name: str = 'Test fund', curren
 
 def test_the_monitor_polls_sends_and_keeps_the_computer_awake_only_when_on_and_open(temp_db):
     store_closes('X', closes({'2026-03-16': 90.0}))
-    sql.add_to_watchlist('X')
+    sql.add_to_watchlist('X', 'USD')
     fakes = Fakes(at('2026-06-15', 10))
     monitor = fakes.monitor()
     fakes.prices = {'X': (89.5, pd.Timestamp('2026-06-15 09:55', tz='Europe/Berlin'))}
@@ -223,7 +223,7 @@ def test_the_logon_task_script():
 
 def test_an_unsent_alert_is_sent_at_the_next_poll(temp_db):
     store_closes('X', closes({}))
-    sql.add_to_watchlist('X')
+    sql.add_to_watchlist('X', 'USD')
     sql.save_alert_monitor_on(True)
     fakes = Fakes(at('2026-06-15', 10))
     monitor = fakes.monitor()
@@ -244,7 +244,7 @@ def test_an_unsent_alert_is_sent_at_the_next_poll(temp_db):
 def test_prices_of_an_earlier_day_are_skipped(temp_db):
     # a US listing in the morning: its latest price is of yesterday's session
     store_closes('X', closes({}))
-    sql.add_to_watchlist('X')
+    sql.add_to_watchlist('X', 'USD')
     sql.save_alert_monitor_on(True)
     fakes = Fakes(at('2026-06-15', 10))
     fakes.prices = {'X': (50.0, pd.Timestamp('2026-06-12 15:59', tz='America/New_York'))}
@@ -256,17 +256,17 @@ def test_prices_of_an_earlier_day_are_skipped(temp_db):
 def test_a_listing_with_stale_closes_is_not_checked(temp_db):
     # the stored closes stop in March: the windows would miss three months
     store_closes('X', closes({}, end='2026-03-31'))
-    sql.add_to_watchlist('X')
+    sql.add_to_watchlist('X', 'USD')
     sql.save_alert_monitor_on(True)
     fakes = Fakes(at('2026-06-15', 10))
     fakes.prices = {'X': (50.0, pd.Timestamp('2026-06-15 10:00', tz=MARKET_TIME_ZONE))}
     monitor = fakes.monitor()
     monitor.step()
-    assert fakes.sent == [] and monitor.status.stale == ('X',)
+    assert fakes.sent == [] and monitor.status.stale == ('X (USD)',)
 
 
 def test_a_failed_download_is_reported_and_the_monitor_goes_on(temp_db):
-    sql.add_to_watchlist('X')
+    sql.add_to_watchlist('X', 'USD')
     sql.save_alert_monitor_on(True)
     fakes = Fakes(at('2026-06-15', 10))
     monitor = fakes.monitor()
@@ -280,10 +280,17 @@ def test_a_failed_download_is_reported_and_the_monitor_goes_on(temp_db):
 
 
 def test_alert_message():
-    breach = Breach('IWDA.L', AlertKind.HIGH, 6, 101.234, at('2026-06-15', 14, 5), 100.0, date(2026, 2, 3))
-    assert alert_message(breach, 'iShares Core MSCI World', 'USD') == (
-        'IWDA.L (iShares Core MSCI World): 6-month high\n'
-        '101.23 USD at 14:05 on 15 Jun 2026; highest close 100.00 on 03 Feb 2026'
+    breach = Breach('IWDA.L', AlertKind.HIGH, 6, 101.234, at('2026-06-15', 14, 5), 100.0, date(2026, 2, 3), 'USD')
+    assert alert_message(breach, 'iShares Core MSCI World') == (
+        'IWDA.L (iShares Core MSCI World): 6-month high in USD\n'
+        '101.23 USD at 14:05 on 15 Jun 2026; highest close 100.00 USD on 03 Feb 2026'
+    )
+    in_chf = Breach(
+        'IWDA.L', AlertKind.LOW, 3, 88.0, at('2026-06-15', 14, 5), 89.0, date(2026, 5, 4), 'CHF', 100.0, 'USD'
+    )
+    assert alert_message(in_chf) == (
+        'IWDA.L: 3-month low in CHF\n'
+        '88.00 CHF (100.00 USD) at 14:05 on 15 Jun 2026; lowest close 89.00 CHF on 04 May 2026'
     )
 
 
@@ -310,8 +317,8 @@ def test_telegram_errors_do_not_show_the_token(tmp_path, monkeypatch):
 def test_watchlist_bands(temp_db):
     store_closes('X', closes({'2026-05-11': 95.0, '2026-06-12': 99.0}))
     store_closes('Y', closes({}, start='2026-02-02'))
-    sql.add_to_watchlist('X')
-    sql.add_to_watchlist('Y')
+    sql.add_to_watchlist('X', 'USD')
+    sql.add_to_watchlist('Y', 'USD')
     bands = watchlist_bands(date(2026, 6, 15)).set_index('ticker')
     assert bands.loc['X', 'last_close'] == 99.0 and bands.loc['X', 'last_day'] == date(2026, 6, 12)
     assert bands.loc['X', 'low_3m'] == 95.0 and bands.loc['X', 'high_12m'] == 100.0
@@ -322,7 +329,7 @@ def test_the_alerts_page_is_drawn(temp_db):
     from portfolio_manager.dashboard.alerts_page import build_content_alerts
 
     store_closes('X', closes({}))
-    sql.add_to_watchlist('X')
+    sql.add_to_watchlist('X', 'USD')
     sql.save_price_alert(
         Breach('X', AlertKind.LOW, 3, 94.0, at('2026-06-15'), 95.0, date(2026, 5, 11)), datetime(2026, 6, 15, 10)
     )
@@ -397,23 +404,23 @@ def test_the_instruments_of_the_portfolios(portfolios):
     from portfolio_manager.alerts.watchlist import portfolio_instruments
 
     table = portfolio_instruments()
-    rows = {r['symbol']: (r['ticker'], r['held_in'], r['formerly_in']) for _, r in table.iterrows()}
+    rows = {r['symbol']: (r['ticker'], r['held_in'], r['formerly_in'], r['currencies']) for _, r in table.iterrows()}
     assert rows == {
-        'IWDC': ('IWDC.SW', ['Portfolio CHF'], ['Portfolio EUR']),  # one row per listing
-        'IT9': ('', ['Portfolio CHF', 'Portfolio EUR'], []),  # no listing: one row per ISIN
-        'MINT': ('MINT.L', [], ['Portfolio CHF']),
+        'IWDC': ('IWDC.SW', ['Portfolio CHF'], ['Portfolio EUR'], ['CHF']),  # one row per listing, alerts where held
+        'IT9': ('', ['Portfolio CHF', 'Portfolio EUR'], [], ['CHF', 'EUR']),  # no listing: one row per ISIN
+        'MINT': ('MINT.L', [], ['Portfolio CHF'], ['CHF']),  # held before: alerts in that account's currency
     }
     assert table['held_in'].map(bool).tolist() == [True, True, False]  # the held ones first
 
 
 def test_the_portfolio_instruments_on_the_alerts_page(portfolios):
-    from portfolio_manager.dashboard.alerts_page import portfolio_table, portfolio_tickers
+    from portfolio_manager.dashboard.alerts_page import portfolio_entries, portfolio_table
 
-    sql.add_to_watchlist('IWDC.SW')
+    sql.add_to_watchlist('IWDC.SW', 'CHF')
     text = str(portfolio_table())
     assert 'no Yahoo listing' in text and 'in the watchlist' in text and "'ticker': 'MINT.L'" in text
     assert 'Add all held (0)' in text and 'Add all (1)' in text
-    assert portfolio_tickers(held_only=True) == [] and portfolio_tickers(held_only=False) == ['MINT.L']
+    assert portfolio_entries(held_only=True) == [] and portfolio_entries(held_only=False) == [('MINT.L', 'CHF')]
 
 
 def click(client, button) -> dict:
@@ -439,8 +446,81 @@ def test_add_all_held_adds_the_held_listings(portfolios, monkeypatch):
     import portfolio_manager.dashboard.alerts_page as page
     from portfolio_manager.dashboard.app import app
 
-    monkeypatch.setattr(page, 'watch_listing', lambda ticker: sql.add_to_watchlist(ticker))
+    monkeypatch.setattr(page, 'watch_listing', lambda ticker, currency: sql.add_to_watchlist(ticker, currency))
     response = click(app.server.test_client(), 'alerts-watch-held')
     text = json.dumps(response)
-    assert sql.query_watchlist() == ['IWDC.SW']
-    assert 'IWDC.SW added' in text and 'in the watchlist' in text
+    assert sql.query_watchlist() == [('IWDC.SW', 'CHF')]
+    assert 'IWDC.SW (CHF) added' in text and 'in the watchlist' in text
+
+
+# ALERTS IN THE BASE CURRENCY OF A PORTFOLIO
+def store_usd_listing_and_rate():
+    # X in USD: 95 on 11 May, 100 otherwise; USDCHF=X: 0.90, 0.80 from June (the dollar falls)
+    store_closes('X', closes({'2026-05-11': 95.0}))
+    rate = closes({}, base=0.9)
+    rate[rate.index >= pd.Timestamp('2026-06-01')] = 0.8
+    store_closes('USDCHF=X', rate, name='USD/CHF', currency='CHF')
+
+
+def test_the_alerts_of_a_listing_in_another_currency(temp_db):
+    store_usd_listing_and_rate()
+    sql.add_to_watchlist('X', 'USD')
+    sql.add_to_watchlist('X', 'CHF')
+    sql.save_alert_monitor_on(True)
+    fakes = Fakes(at('2026-06-15', 10))
+    now = pd.Timestamp('2026-06-15 10:00', tz=MARKET_TIME_ZONE)
+    fakes.prices = {'X': (99.0, now), 'USDCHF=X': (0.80, now)}
+    fakes.monitor().step()
+    # in USD 99 is above the low of 95; in CHF 79.20 is below every close (80 since June, 85.50 at the lowest before)
+    assert fakes.sent == [
+        'X (Test fund): 12-month low in CHF\n'
+        '79.20 CHF (99.00 USD) at 10:00 on 15 Jun 2026; lowest close 80.00 CHF on 01 Jun 2026'
+    ]
+
+
+def test_the_bands_in_the_currency_of_the_alerts(temp_db):
+    store_usd_listing_and_rate()
+    store_closes('P', closes({}, base=1000.0), currency='GBp')  # pence
+    for ticker, currency in [('X', 'USD'), ('X', 'CHF'), ('P', 'GBP')]:
+        sql.add_to_watchlist(ticker, currency)
+    bands = watchlist_bands(date(2026, 6, 15)).set_index(['ticker', 'currency'])
+    assert bands.loc[('X', 'USD'), 'low_3m'] == 95.0 and bands.loc[('X', 'CHF'), 'low_3m'] == pytest.approx(80.0)
+    assert bands.loc[('X', 'CHF'), 'high_3m'] == pytest.approx(90.0)
+    assert bands.loc[('P', 'GBP'), 'last_close'] == pytest.approx(10.0)
+    assert bands.loc[('P', 'GBP'), 'listing_currency'] == 'GBp'
+
+
+def test_watch_listing_downloads_the_exchange_rate(temp_db, monkeypatch):
+    import portfolio_manager.alerts.watchlist as watchlist
+
+    store_closes('X', closes({}))
+    downloaded = []
+    monkeypatch.setattr(watchlist, 'refresh_history', lambda ticker: downloaded.append(ticker) or 'updated')
+    assert watchlist.watch_listing('x', 'CHF') is None and watchlist.watch_listing('X') is None
+    assert downloaded == ['X', 'USDCHF=X', 'X'] and sql.query_watchlist() == [('X', 'CHF'), ('X', 'USD')]
+
+
+def test_the_upgrade_keeps_the_watchlist_and_alerts_in_their_listing_currency(temp_db):
+    from sqlalchemy import text
+
+    from portfolio_manager.storage.migrations import UPGRADE_STEPS
+
+    store_closes('X', closes({}), currency='GBp')
+    with temp_db.begin() as connection:
+        connection.execute(text('DROP TABLE watchlist'))
+        connection.execute(text('CREATE TABLE watchlist (ticker VARCHAR PRIMARY KEY, added_at DATETIME NOT NULL)'))
+        connection.execute(text("INSERT INTO watchlist VALUES ('X', '2026-06-01 10:00:00')"))
+        connection.execute(text('DROP TABLE price_alerts'))
+        connection.execute(text(
+            'CREATE TABLE price_alerts (ticker VARCHAR, day DATE, kind VARCHAR, window_months INTEGER, price FLOAT, '
+            'price_at DATETIME, extreme FLOAT, extreme_day DATE, detected_at DATETIME, sent_at DATETIME, '
+            'PRIMARY KEY (ticker, day, kind))'
+        ))  # fmt: skip
+        connection.execute(text(
+            "INSERT INTO price_alerts VALUES ('X', '2026-06-15', 'low', 3, 94.0, '2026-06-15 10:00:00', 95.0, "
+            "'2026-05-11', '2026-06-15 10:00:05', NULL)"
+        ))  # fmt: skip
+        UPGRADE_STEPS[10](connection)
+    assert sql.query_watchlist() == [('X', 'GBP')]
+    [(breach, sent)] = sql.query_price_alerts()
+    assert (breach.ticker, breach.currency, breach.window_months, sent) == ('X', 'GBP', 3, None)

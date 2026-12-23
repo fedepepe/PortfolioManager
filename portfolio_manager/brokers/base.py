@@ -34,6 +34,10 @@ class BrokerAdapter(Protocol):
         """
         ...
 
+    def yahoo_listings(self, account: Account) -> dict:
+        """The Yahoo Finance listing (ticker) of each instrument of the account that has one, by instrument id."""
+        ...
+
 
 def broker_adapter(account: Account) -> BrokerAdapter:
     """The adapter of the account's broker (NotImplementedError for a broker not supported yet)."""

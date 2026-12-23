@@ -1,10 +1,16 @@
-"""The watchlist of the price alerts: adding a listing (with its daily history) and its current bands."""
+"""The watchlist of the price alerts: adding a listing (with its daily history), its current bands, and the
+instruments of the portfolios that can be added.
+"""
 
+import logging
 from datetime import date
 
 import pandas as pd
 
 from portfolio_manager.alerts.rules import WINDOW_MONTHS, window_extremes
+from portfolio_manager.backtest.workflows import load_backtest_data
+from portfolio_manager.brokers.base import broker_adapter
+from portfolio_manager.config.accounts import Account, list_accounts
 from portfolio_manager.market_data.history import refresh_history, refresh_info
 from portfolio_manager.storage.queries import (
     add_to_watchlist,
@@ -12,6 +18,11 @@ from portfolio_manager.storage.queries import (
     query_yahoo_instruments,
     query_yahoo_prices,
 )
+
+logger = logging.getLogger(__name__)
+
+# columns of the instruments of the portfolios (portfolio_instruments)
+PORTFOLIO_COLUMNS = ['ticker', 'symbol', 'name', 'held_in', 'formerly_in']
 
 
 def watch_listing(ticker: str) -> str | None:
@@ -59,3 +70,59 @@ def watchlist_bands(day: date) -> pd.DataFrame:
             values[f'low_{months}m'], values[f'high_{months}m'] = float(series[low_day]), float(series[high_day])
         rows.append(values)
     return pd.DataFrame(rows).reindex(columns=columns)
+
+
+def held_instruments(account: Account) -> set:
+    """The instruments the account holds, from its saved backtest (its last day); empty without one."""
+    try:
+        units = load_backtest_data(name=account.name, fields=['units']).units
+    except Exception:  # no backtest saved yet (the account was never updated)
+        return set()
+    last = units.iloc[-1] if not units.empty else pd.Series(dtype=float)
+    return {instrument for instrument, value in last.items() if instrument != 'Cash' and abs(value) > 1e-9}
+
+
+def portfolio_instruments() -> pd.DataFrame:
+    """The instruments ever traded in the connected accounts, one row per Yahoo Finance listing (instruments without
+    one: one row per ISIN, ticker empty): symbol, name, the accounts holding it and those that held it; the held ones
+    first, then by symbol.
+    """
+    rows: dict[str, dict] = {}
+    for account in list_accounts():
+        if account.currency is None:  # not connected: no records yet
+            continue
+        adapter = broker_adapter(account)
+        try:
+            details = adapter.instruments(account)
+            listings = adapter.yahoo_listings(account)
+        except Exception:  # e.g. records not downloaded yet: the account is left out
+            logger.exception('Instruments of %s not read', account.name)
+            continue
+        held = held_instruments(account)
+        for instrument, detail in details.iterrows():
+            ticker = listings.get(instrument) or ''
+            symbol = _text(detail.get('symbol')) or _text(detail.get('isin'))
+            row = rows.setdefault(  # without a listing: one row per ISIN (or symbol)
+                ticker or f'isin:{_text(detail.get("isin")) or symbol}',
+                {
+                    'ticker': ticker,
+                    'symbol': symbol,
+                    'name': _text(detail.get('name')),
+                    'held_in': [],
+                    'formerly_in': [],
+                },
+            )
+            row['held_in' if instrument in held else 'formerly_in'].append(account.name)
+    table = pd.DataFrame(list(rows.values()), columns=PORTFOLIO_COLUMNS)
+    if table.empty:
+        return table
+    table['formerly_in'] = [
+        [a for a in formerly if a not in held_in]
+        for formerly, held_in in zip(table['formerly_in'], table['held_in'], strict=True)
+    ]
+    table['_order'] = table['held_in'].map(len) == 0
+    return table.sort_values(['_order', 'symbol']).drop(columns='_order').reset_index(drop=True)
+
+
+def _text(value) -> str:
+    return value if isinstance(value, str) else ''

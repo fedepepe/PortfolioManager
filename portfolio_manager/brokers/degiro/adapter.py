@@ -9,6 +9,7 @@ from portfolio_manager.brokers.degiro.products import fetch_portfolio_products_i
 from portfolio_manager.brokers.degiro.transactions import fetch_account_movements, fetch_tx_history
 from portfolio_manager.brokers.ledger import AccountLedger
 from portfolio_manager.config.accounts import Account
+from portfolio_manager.storage.queries import query_account_product_ids, query_degiro_yahoo_map
 
 
 class DegiroAdapter:
@@ -36,3 +37,7 @@ class DegiroAdapter:
     def instruments(self, account: Account) -> pd.DataFrame:
         """The saved Degiro products of the account (all their columns), by product id."""
         return load_portfolio_products(account=account)
+
+    def yahoo_listings(self, account: Account) -> dict[int, str]:
+        """The Yahoo Finance listings of the account's products found by the mapping (see README, Mapping)."""
+        return query_degiro_yahoo_map(query_account_product_ids(account.name))

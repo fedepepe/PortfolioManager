@@ -1,5 +1,6 @@
 # Price alerts: the rule, their records, the monitor (fake clock, prices, Telegram and keep-awake), Telegram's errors
 # without the token, and the Alerts page
+import json
 from datetime import date, datetime, timedelta
 
 import pandas as pd
@@ -357,3 +358,89 @@ def test_the_monitor_label_and_status(temp_db):
     sql.save_alert_monitor_status({**status, 'seen_at': now - RUNNING_TIMEOUT - timedelta(minutes=1)})
     assert 'The monitor is not running' in str(status_text()[0])
     assert 'Monitor status: enabled' in str(build_content_alerts())
+
+
+class FakeAdapter:
+    # two accounts' instruments: by id, with the listings found
+    details = {
+        'Portfolio CHF': pd.DataFrame(
+            {'symbol': ['IWDC', 'MINT', None], 'name': ['World', 'Short dollar', 'Bond 2049'],
+             'isin': ['IE1', 'IE2', 'IT9']}, index=[1, 2, 3],
+        ),
+        'Portfolio EUR': pd.DataFrame(
+            {'symbol': ['IWDC', 'BTP'], 'name': ['World', 'Bond 2049'], 'isin': ['IE1', 'IT9']}, index=[7, 8]
+        ),
+    }  # fmt: skip
+    listings = {'Portfolio CHF': {1: 'IWDC.SW', 2: 'MINT.L'}, 'Portfolio EUR': {7: 'IWDC.SW'}}
+
+    def instruments(self, account):
+        return self.details[account.name]
+
+    def yahoo_listings(self, account):
+        return self.listings[account.name]
+
+
+@pytest.fixture
+def portfolios(temp_db, monkeypatch):
+    import portfolio_manager.alerts.watchlist as watchlist
+    from portfolio_manager.config.accounts import Brokers, add_account
+
+    add_account('Portfolio CHF', Brokers.DEGIRO, currency='CHF')
+    add_account('Portfolio EUR', Brokers.DEGIRO, currency='EUR')
+    add_account('Not connected', Brokers.DEGIRO)
+    monkeypatch.setattr(watchlist, 'broker_adapter', lambda account: FakeAdapter())
+    held = {'Portfolio CHF': {1, 3}, 'Portfolio EUR': {8}}
+    monkeypatch.setattr(watchlist, 'held_instruments', lambda account: held[account.name])
+
+
+def test_the_instruments_of_the_portfolios(portfolios):
+    from portfolio_manager.alerts.watchlist import portfolio_instruments
+
+    table = portfolio_instruments()
+    rows = {r['symbol']: (r['ticker'], r['held_in'], r['formerly_in']) for _, r in table.iterrows()}
+    assert rows == {
+        'IWDC': ('IWDC.SW', ['Portfolio CHF'], ['Portfolio EUR']),  # one row per listing
+        'IT9': ('', ['Portfolio CHF', 'Portfolio EUR'], []),  # no listing: one row per ISIN
+        'MINT': ('MINT.L', [], ['Portfolio CHF']),
+    }
+    assert table['held_in'].map(bool).tolist() == [True, True, False]  # the held ones first
+
+
+def test_the_portfolio_instruments_on_the_alerts_page(portfolios):
+    from portfolio_manager.dashboard.alerts_page import portfolio_table, portfolio_tickers
+
+    sql.add_to_watchlist('IWDC.SW')
+    text = str(portfolio_table())
+    assert 'no Yahoo listing' in text and 'in the watchlist' in text and "'ticker': 'MINT.L'" in text
+    assert 'Add all held (0)' in text and 'Add all (1)' in text
+    assert portfolio_tickers(held_only=True) == [] and portfolio_tickers(held_only=False) == ['MINT.L']
+
+
+def click(client, button) -> dict:
+    # a button of the watchlist callback, as the browser sends the click (pattern-matching buttons: none drawn)
+    deps = client.get('/_dash-dependencies').get_json()
+    dep = next(d for d in deps if 'alerts-portfolio' in d['output'])
+    outputs = [o.rsplit('.', 1) for o in dep['output'].strip('.').split('...')]
+    inputs = [dict(i, value=[] if isinstance(i['id'], dict) else (1 if i['id'] == button else None))
+              for i in dep['inputs']]  # fmt: skip
+    payload = {
+        'output': dep['output'],
+        'outputs': [{'id': i, 'property': p} for i, p in outputs],
+        'inputs': inputs,
+        'state': [dict(s, value=None) for s in dep.get('state', [])],
+        'changedPropIds': [f'{button}.n_clicks'],
+    }
+    response = client.post('/_dash-update-component', data=json.dumps(payload), content_type='application/json')
+    assert response.status_code == 200, response.data[:1000]
+    return response.get_json()['response']
+
+
+def test_add_all_held_adds_the_held_listings(portfolios, monkeypatch):
+    import portfolio_manager.dashboard.alerts_page as page
+    from portfolio_manager.dashboard.app import app
+
+    monkeypatch.setattr(page, 'watch_listing', lambda ticker: sql.add_to_watchlist(ticker))
+    response = click(app.server.test_client(), 'alerts-watch-held')
+    text = json.dumps(response)
+    assert sql.query_watchlist() == ['IWDC.SW']
+    assert 'IWDC.SW added' in text and 'in the watchlist' in text

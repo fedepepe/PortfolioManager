@@ -22,12 +22,13 @@ from portfolio_manager.alerts.monitor import (
 )
 from portfolio_manager.alerts.rules import WINDOW_MONTHS
 from portfolio_manager.alerts.telegram import TELEGRAM_FILE, TelegramError, send_message, telegram_configured
-from portfolio_manager.alerts.watchlist import watch_listing, watchlist_bands
+from portfolio_manager.alerts.watchlist import portfolio_instruments, watch_listing, watchlist_bands
 from portfolio_manager.analytics.price_updates import user_download
 from portfolio_manager.storage.queries import (
     query_alert_monitor_on,
     query_alert_monitor_status,
     query_price_alerts,
+    query_watchlist,
     remove_from_watchlist,
     save_alert_monitor_on,
 )
@@ -111,6 +112,55 @@ def watchlist_table() -> html.Table | html.Div:
         remove = dbc.Button('Remove', id={'type': 'alerts-remove', 'ticker': row['ticker']}, size='sm', color='link')
         rows.append(html.Tr(cells + [html.Td(remove)]))
     return html.Table([html.Thead(header), html.Tbody(rows)], className='metrics-table')
+
+
+def portfolio_table() -> html.Div:
+    """The instruments of the portfolios (held, then formerly held), each with an Add button if it has a Yahoo
+    Finance listing not in the watchlist yet; above them, the buttons adding every held one, or all of them.
+    """
+    instruments = portfolio_instruments()
+    if instruments.empty:
+        return html.Div('No instruments in the portfolios yet.', className='text-muted')
+    watched = set(query_watchlist())
+    header = html.Tr([html.Th(t) for t in ['Symbol', 'Name', 'Yahoo listing', 'Held in', 'Formerly in', '']])
+    rows = []
+    for _, row in instruments.iterrows():
+        ticker = row['ticker']
+        if not ticker:
+            action = html.Span('no Yahoo listing', className='text-muted')
+        elif ticker in watched:
+            action = html.Span('✓ in the watchlist', className='text-success')
+        else:
+            action = dbc.Button('Add', id={'type': 'alerts-watch', 'ticker': ticker}, size='sm', color='link')
+        cells = [row['symbol'], row['name'], ticker, ', '.join(row['held_in']), ', '.join(row['formerly_in'])]
+        rows.append(html.Tr([html.Td(c) for c in cells] + [html.Td(action)]))
+    missing = instruments['ticker'].ne('') & ~instruments['ticker'].isin(watched)
+    held_missing = missing & instruments['held_in'].map(bool)
+    buttons = html.Div(
+        [
+            dbc.Button(
+                f'Add all held ({held_missing.sum()})', id='alerts-watch-held', size='sm', color='secondary',
+                disabled=not held_missing.any(), className='me-2',
+            ),
+            dbc.Button(
+                f'Add all ({missing.sum()})', id='alerts-watch-all', size='sm', color='secondary',
+                disabled=not missing.any(),
+            ),
+        ],
+        className='mb-2',
+    )  # fmt: skip
+    return html.Div([buttons, html.Table([html.Thead(header), html.Tbody(rows)], className='metrics-table')])
+
+
+def portfolio_tickers(held_only: bool) -> list[str]:
+    """The Yahoo Finance listings of the portfolio instruments not in the watchlist yet (held only, or all)."""
+    instruments = portfolio_instruments()
+    if instruments.empty:
+        return []
+    if held_only:
+        instruments = instruments[instruments['held_in'].map(bool)]
+    watched = set(query_watchlist())
+    return [t for t in instruments['ticker'] if t and t not in watched]
 
 
 def alerts_table() -> html.Table | html.Div:
@@ -244,6 +294,18 @@ def build_content_alerts() -> html.Div:
                         align='center',
                     ),
                     loading_table('alerts-watchlist', watchlist_table()),
+                    html.Details(
+                        [
+                            html.Summary(html.B('Add from the portfolios')),
+                            html.Div(
+                                'The instruments held, then those held before, in every connected account.',
+                                className='text-muted mt-2 mb-2',
+                            ),
+                            loading_table('alerts-portfolio', portfolio_table()),
+                        ],
+                        open=True,
+                        className='mt-4',
+                    ),
                     html.H5('Latest alerts', className='mt-4'),
                     html.Div(alerts_table(), id='alerts-latest'),
                     dcc.Interval(id='alerts-refresh', interval=STATUS_REFRESH),
@@ -276,26 +338,46 @@ def update_monitor(on: bool, n_intervals) -> tuple[str, list, html.Table | html.
 
 @callback(
     Output('alerts-watchlist', 'children'),
+    Output('alerts-portfolio', 'children'),
     Output('alerts-add-result', 'children'),
     Output('alerts-new-ticker', 'value'),
     Input('alerts-add', 'n_clicks'),
     Input('alerts-new-ticker', 'n_submit'),
     Input({'type': 'alerts-remove', 'ticker': ALL}, 'n_clicks'),
+    Input({'type': 'alerts-watch', 'ticker': ALL}, 'n_clicks'),
+    Input('alerts-watch-held', 'n_clicks'),
+    Input('alerts-watch-all', 'n_clicks'),
     State('alerts-new-ticker', 'value'),
     prevent_initial_call=True,
 )
-def update_watchlist(n_add, n_submit, n_remove, ticker: str | None):
-    """Add the entered listing (its history downloaded first) or remove one, then redraw the watchlist."""
-    if not ctx.triggered or not ctx.triggered[0]['value']:  # a remove button just drawn, not clicked
-        return no_update, no_update, no_update
-    if isinstance(ctx.triggered_id, dict):
-        remove_from_watchlist(ctx.triggered_id['ticker'])
-        return watchlist_table(), f'{ctx.triggered_id["ticker"]} removed', no_update
+def update_watchlist(n_add, n_submit, n_remove, n_watch, n_held, n_all, ticker: str | None):
+    """Add the entered listing or portfolio listings (their history downloaded first) or remove one, then redraw the
+    watchlist and the portfolio instruments.
+    """
+    if not ctx.triggered or not ctx.triggered[0]['value']:  # a button just drawn, not clicked
+        return no_update, no_update, no_update, no_update
+    trigger = ctx.triggered_id
+    if isinstance(trigger, dict) and trigger['type'] == 'alerts-remove':
+        remove_from_watchlist(trigger['ticker'])
+        return watchlist_table(), portfolio_table(), f'{trigger["ticker"]} removed', no_update
+    if isinstance(trigger, dict) or trigger in ('alerts-watch-held', 'alerts-watch-all'):
+        if isinstance(trigger, dict):
+            tickers = [trigger['ticker']]
+        else:
+            tickers = portfolio_tickers(held_only=trigger == 'alerts-watch-held')
+        with user_download():
+            errors = [e for e in (watch_listing(t) for t in tickers) if e is not None]
+        added = len(tickers) - len(errors)
+        parts = errors
+        if added:
+            parts = [f'{tickers[0]} added' if len(tickers) == 1 else f'{added} added', *errors]
+        message = '; '.join(parts)
+        return watchlist_table(), portfolio_table(), message, no_update
     with user_download():
         error = watch_listing(ticker or '')
     if error is not None:
-        return no_update, error, no_update
-    return watchlist_table(), f'{ticker.strip().upper()} added', ''
+        return no_update, no_update, error, no_update
+    return watchlist_table(), portfolio_table(), f'{ticker.strip().upper()} added', ''
 
 
 @callback(

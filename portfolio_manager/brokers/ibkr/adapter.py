@@ -97,3 +97,7 @@ class IbkrAdapter:
     def instruments(self, account: Account) -> pd.DataFrame:
         """The instruments of the saved reports, by contract id (see brokers.ibkr.ledger)."""
         return ibkr_instruments(account)
+
+    def yahoo_listings(self, account: Account) -> dict[int, str]:
+        """None yet: the IBKR instruments are not mapped to Yahoo Finance listings."""
+        return {}

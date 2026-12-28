@@ -396,8 +396,9 @@ def search_instruments(search_value: str | None, value: str | None, options: lis
         {
             'label': f'{r.ticker} - {r.name}' if isinstance(r.name, str) and r.name else r.ticker,
             'value': r.ticker,
-            # the dropdown also filters the options while typing: let it match ticker, ISIN and name
-            'search': ' '.join(str(v) for v in (r.ticker, r.isin, r.name) if isinstance(v, str)),
+            # the dropdown also filters the options while typing: let it match what the search matched (the typed
+            # text too, for the listings found by a Degiro symbol, e.g. VWRD.L for VWRL)
+            'search': ' '.join(str(v) for v in (search_value, r.ticker, r.isin, r.name) if isinstance(v, str)),
         }
         for r in results_df.itertuples()
     ]

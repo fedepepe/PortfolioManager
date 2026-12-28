@@ -90,3 +90,12 @@ def test_degiro_symbol_gives_every_listing_of_the_fund(instruments_db):
     # the symbol matches exactly (GHYGX is another fund), in any case
     assert search('ghyg')['ticker'].tolist() == ['HYLD.L', 'SHYG.AS']
     assert search('GHYGX')['ticker'].tolist() == ['HYLA.L']
+
+
+def test_the_portfolio_page_keeps_the_listings_found_by_a_degiro_symbol(instruments_db):
+    # the dropdown filters the options by their search text in the browser: it must contain the typed text
+    from portfolio_manager.dashboard.portfolio_page import search_instruments
+
+    options = search_instruments('ghyg', None, None)
+    assert [o['value'] for o in options] == ['HYLD.L', 'SHYG.AS']
+    assert all('ghyg' in o['search'].lower() for o in options)

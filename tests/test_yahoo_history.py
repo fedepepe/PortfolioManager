@@ -99,6 +99,16 @@ def test_download_keeps_exchange_dates_and_only_real_actions(yahoo):
     assert np.isnan(df['dividend'].iloc[0]) and df['dividend'].iloc[1] == 0.5 and df['split'].isna().all()
 
 
+def test_download_leaves_out_the_current_day(yahoo):
+    # during its session, Yahoo's row for the current day is the live quote, not a close
+    today = pd.Timestamp.today().normalize()
+    days = pd.DatetimeIndex([today - pd.Timedelta(days=7), today])
+    yahoo.histories['AAA.L'] = yahoo_frame([10.0, 8.6], days=days)
+    assert history.download_history('AAA.L').index.tolist() == [today - pd.Timedelta(days=7)]
+    yahoo.histories['BBB.L'] = yahoo_frame([10.0, 11.0, 12.0])
+    assert history.download_history('BBB.L', before=DAYS[2].date()).index.tolist() == DAYS[:2].tolist()
+
+
 def test_adjusted_close_scales_the_closes_before_each_distribution():
     df = pd.DataFrame(
         {

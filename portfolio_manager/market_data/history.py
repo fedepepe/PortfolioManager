@@ -94,9 +94,12 @@ def history_period(ticker: str) -> str:
     return 'max' if ticker in taa_tickers else HISTORY_PERIOD
 
 
-def download_history(ticker: str, start: date | None = None) -> pd.DataFrame:
-    """Daily history of a listing from a day (without a start: see history_period): YAHOO_PRICE_COLUMNS by date (dates
-    of the exchange), corporate actions only on the days they happen; empty if Yahoo has none.
+def download_history(ticker: str, start: date | None = None, before: date | None = None) -> pd.DataFrame:
+    """Daily history of a listing from a day (without a start: see history_period) to the day before another (today
+    if None): YAHOO_PRICE_COLUMNS by date (dates of the exchange), corporate actions only on the days they happen;
+    empty if Yahoo has none. The current day is left out: during its session Yahoo's row for it is the live quote, not
+    a close (for some listings even in another currency than their daily bars, e.g. VDET.SW); its bar comes with the
+    downloads of the next days.
     """
     period = {'start': start} if start is not None else {'period': history_period(ticker)}
     df = yf.Ticker(ticker).history(interval='1d', auto_adjust=False, actions=True, **period)
@@ -106,6 +109,7 @@ def download_history(ticker: str, start: date | None = None) -> pd.DataFrame:
     index = pd.DatetimeIndex(df.index)
     df.index = (index.tz_localize(None) if index.tz is not None else index).normalize()
     df = df[~df.index.duplicated(keep='last')].sort_index()
+    df = df[df.index < pd.Timestamp(before or date.today())]
     for column in ['dividend', 'split', 'capital_gain']:
         df[column] = df[column].where(df[column] != 0)
     return df

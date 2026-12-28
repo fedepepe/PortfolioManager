@@ -393,8 +393,8 @@ def update_monitor(on: bool, n_intervals) -> tuple[str, list, html.Table | html.
     Output('alerts-new-ticker', 'value'),
     Input('alerts-add', 'n_clicks'),
     Input('alerts-new-ticker', 'n_submit'),
-    Input({'type': 'alerts-remove', 'ticker': ALL}, 'n_clicks'),
-    Input({'type': 'alerts-watch', 'ticker': ALL}, 'n_clicks'),
+    Input({'type': 'alerts-remove', 'ticker': ALL, 'currency': ALL}, 'n_clicks'),  # the keys of the buttons' ids
+    Input({'type': 'alerts-watch', 'ticker': ALL, 'currencies': ALL}, 'n_clicks'),
     Input('alerts-watch-held', 'n_clicks'),
     Input('alerts-watch-all', 'n_clicks'),
     State('alerts-new-ticker', 'value'),

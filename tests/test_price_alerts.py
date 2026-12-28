@@ -560,3 +560,70 @@ def test_an_entry_needs_the_rates_of_its_closes_and_of_its_live_prices(temp_db):
     assert needed_pairs('VDET.SW', 'USD') == ['CHFUSD=X'] and needed_pairs('VDET.SW', 'CHF') == ['USDCHF=X']
     sql.add_to_watchlist('VDET.SW', 'EUR')
     assert watchlist_listings() == ['VDET.SW', 'USDEUR=X', 'CHFEUR=X']
+
+
+def drawn_ids(component) -> list[dict]:
+    # the ids of the pattern-matching components drawn in a part of the page
+    ids = [component.id] if isinstance(getattr(component, 'id', None), dict) else []
+    children = getattr(component, 'children', None)
+    for child in children if isinstance(children, list) else [children]:
+        if hasattr(child, 'to_plotly_json'):
+            ids += drawn_ids(child)
+    return ids
+
+
+def pattern(spec: dict) -> dict | None:
+    # the id of a callback input as /_dash-dependencies gives it: a pattern is a JSON text
+    raw = spec['id']
+    return json.loads(raw) if isinstance(raw, str) and raw.startswith('{') else None
+
+
+def click_row(client, button_id: dict) -> dict:
+    # a button drawn in a row, as the browser sends its click: the callback's pattern input with the same keys gets it
+    deps = client.get('/_dash-dependencies').get_json()
+    dep = next(d for d in deps if 'alerts-portfolio' in d['output'])
+    outputs = [o.rsplit('.', 1) for o in dep['output'].strip('.').split('...')]
+
+    def entry(spec):  # a pattern input: the list of the matching buttons, with their clicks
+        ids = pattern(spec)
+        if ids is None:
+            return dict(spec, value=None)
+        same = set(ids) == set(button_id) and ids['type'] == button_id['type']
+        return [{'id': button_id, 'property': spec['property'], 'value': 1}] if same else []
+
+    payload = {
+        'output': dep['output'],
+        'outputs': [{'id': i, 'property': p} for i, p in outputs],
+        'inputs': [entry(i) for i in dep['inputs']],
+        'state': [dict(s, value=None) for s in dep.get('state', [])],
+        'changedPropIds': [json.dumps(button_id, sort_keys=True, separators=(',', ':')) + '.n_clicks'],
+    }
+    response = client.post('/_dash-update-component', data=json.dumps(payload), content_type='application/json')
+    assert response.status_code == 200, response.data[:1000]
+    return response.get_json()['response']
+
+
+def test_the_row_buttons_reach_the_callback(portfolios, monkeypatch):
+    import portfolio_manager.dashboard.alerts_page as page
+    from portfolio_manager.dashboard.app import app
+
+    monkeypatch.setattr(page, 'watchlist_bands', lambda day: pd.DataFrame(
+        [{'ticker': 'EMLI.SW', 'currency': 'USD', 'name': 'EM', 'listing_currency': 'USD', 'last_close': 62.4,
+          'last_day': date(2026, 6, 12)}]
+    ).reindex(columns=watchlist_bands(date(2026, 6, 15)).columns))  # fmt: skip
+    sql.add_to_watchlist('EMLI.SW', 'USD')
+    buttons = drawn_ids(page.watchlist_table()) + drawn_ids(page.portfolio_table())
+    assert {b['type'] for b in buttons} == {'alerts-remove', 'alerts-watch'}
+    # each drawn button has the keys of one of the callback's pattern inputs (otherwise its clicks are lost)
+    deps = app.server.test_client().get('/_dash-dependencies').get_json()
+    dep = next(d for d in deps if 'alerts-portfolio' in d['output'])
+    patterns = [pattern(i) for i in dep['inputs'] if pattern(i) is not None]
+    for button in buttons:
+        assert any(set(p) == set(button) and p['type'] == button['type'] for p in patterns), button
+    remove = next(b for b in buttons if b['type'] == 'alerts-remove')
+    text = json.dumps(click_row(app.server.test_client(), remove))
+    assert sql.query_watchlist() == [] and 'EMLI.SW (USD) removed' in text
+    monkeypatch.setattr(page, 'watch_listing', lambda ticker, currency: sql.add_to_watchlist(ticker, currency))
+    add = next(b for b in buttons if b['type'] == 'alerts-watch')
+    text = json.dumps(click_row(app.server.test_client(), add))
+    assert sql.query_watchlist() == [(add['ticker'], add['currencies'])] and 'added' in text

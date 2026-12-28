@@ -627,3 +627,33 @@ def test_the_row_buttons_reach_the_callback(portfolios, monkeypatch):
     add = next(b for b in buttons if b['type'] == 'alerts-watch')
     text = json.dumps(click_row(app.server.test_client(), add))
     assert sql.query_watchlist() == [(add['ticker'], add['currencies'])] and 'added' in text
+
+
+# THE SEARCH OF THE WATCHLIST
+def test_the_search_shows_the_exchange_and_the_currency_of_the_prices(temp_db):
+    from portfolio_manager.dashboard.alerts_page import search_options
+
+    sql.upsert_yahoo_instrument('VDET.SW', {'name_long': 'EM bonds', 'currency': 'CHF', 'exchange': 'EBS'})
+    sql.save_currency_fix('VDET.SW', 'CHF', 'USD', 0.0, 1)  # the closes are in USD
+    sql.upsert_yahoo_instrument('VDET.L', {'name_long': 'EM bonds', 'currency': 'USD', 'exchange': 'XYZ'})
+    options = search_options('vdet')
+    assert [o['label'] for o in options] == ['VDET.L: EM bonds (XYZ, USD)', 'VDET.SW: EM bonds (SIX, USD)']
+    assert all('vdet' in o['search'] for o in options)  # the dropdown keeps the options matching the typed text
+
+
+def test_a_ticker_not_stored_can_be_looked_up_on_yahoo(temp_db):
+    from portfolio_manager.dashboard.alerts_page import search_options
+
+    sql.upsert_yahoo_instrument('VWRL.SW', {'name_long': 'All-World', 'currency': 'CHF', 'exchange': 'EBS'})
+    assert [o['value'] for o in search_options('VWRL')] == ['VWRL.SW']  # VWRL alone is not a Yahoo ticker
+    assert search_options('vwrl.l') == [
+        {'label': 'VWRL.L: look it up on Yahoo Finance', 'value': 'VWRL.L', 'search': 'vwrl.l'}
+    ]
+    assert search_options('all world fund') == []  # neither a stored name nor a ticker
+
+
+def test_add_without_a_pick_asks_for_one(temp_db):
+    from portfolio_manager.dashboard.app import app
+
+    text = json.dumps(click(app.server.test_client(), 'alerts-add'))
+    assert 'Search for an instrument first' in text and sql.query_watchlist() == []

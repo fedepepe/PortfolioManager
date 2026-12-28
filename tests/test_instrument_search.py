@@ -3,7 +3,7 @@ from sqlalchemy import create_engine, insert
 
 import portfolio_manager.storage.queries as sql
 from portfolio_manager.storage.db import Base
-from portfolio_manager.storage.models import DegiroYahooMap, YahooInstrument
+from portfolio_manager.storage.models import DegiroYahooMap, Product, YahooInstrument
 
 INSTRUMENTS = {
     'HYLD.L': {
@@ -18,7 +18,18 @@ INSTRUMENTS = {
         'currency': 'CHF',
     },
     'XYZ': {'name_short': 'Short name only 50% fund', 'isin': 'US0000000001', 'currency': 'USD'},
+    'SHYG.AS': {
+        'name_long': 'iShares Global High Yield Corp Bond UCITS ETF',
+        'isin': 'IE00B74DQ490',
+        'currency': 'EUR',
+    },
 }
+# Degiro products by their symbols: the high yield fund trades as GHYG, at Degiro, on two exchanges
+PRODUCTS = [
+    {'id': 101, 'symbol': 'GHYG', 'isin': 'IE00B74DQ490', 'name': 'iShares Global HY Corp Bond'},
+    {'id': 102, 'symbol': 'GHYG', 'isin': 'IE00B74DQ490', 'name': 'iShares Global HY Corp Bond'},
+    {'id': 103, 'symbol': 'GHYGX', 'isin': 'IE00BYWZ0440', 'name': 'another fund'},
+]
 
 
 @pytest.fixture
@@ -26,7 +37,7 @@ def instruments_db(monkeypatch):
     # in-memory database with a few synthetic instruments (the ISIN: of the Degiro products mapped to them), used
     # instead of the project database
     engine = create_engine('sqlite://')
-    Base.metadata.create_all(engine, tables=[YahooInstrument.__table__, DegiroYahooMap.__table__])
+    Base.metadata.create_all(engine, tables=[YahooInstrument.__table__, DegiroYahooMap.__table__, Product.__table__])
     columns = ['name_long', 'name_short', 'currency']
     rows = [{'ticker': t, **{c: info.get(c) for c in columns}} for t, info in INSTRUMENTS.items()]
     mapping = [
@@ -36,6 +47,7 @@ def instruments_db(monkeypatch):
     with engine.begin() as connection:
         connection.execute(insert(YahooInstrument), rows)
         connection.execute(insert(DegiroYahooMap), mapping)
+        connection.execute(insert(Product), PRODUCTS)
     monkeypatch.setattr(sql, 'engine', engine)
 
 
@@ -72,3 +84,9 @@ def test_ticker_matches_first_and_limit(instruments_db):
 
 def test_blank_text(instruments_db):
     assert search('  ').empty
+
+
+def test_degiro_symbol_gives_every_listing_of_the_fund(instruments_db):
+    # the symbol matches exactly (GHYGX is another fund), in any case
+    assert search('ghyg')['ticker'].tolist() == ['HYLD.L', 'SHYG.AS']
+    assert search('GHYGX')['ticker'].tolist() == ['HYLA.L']

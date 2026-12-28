@@ -2,11 +2,13 @@
 highs, and the latest alerts.
 """
 
+import re
 from datetime import date, datetime
 
 import dash_bootstrap_components as dbc
 import pandas as pd
 from dash import ALL, Input, Output, State, callback, ctx, dcc, html, no_update
+from dash.exceptions import PreventUpdate
 
 from portfolio_manager.alerts.monitor import (
     MARKET_CLOSE,
@@ -25,6 +27,7 @@ from portfolio_manager.alerts.telegram import TELEGRAM_FILE, TelegramError, send
 from portfolio_manager.alerts.watchlist import portfolio_instruments, watch_listing, watchlist_bands
 from portfolio_manager.analytics.price_updates import user_download
 from portfolio_manager.config.accounts import list_accounts
+from portfolio_manager.market_data.history import listing_currencies
 from portfolio_manager.storage.queries import (
     query_alert_monitor_on,
     query_alert_monitor_status,
@@ -32,6 +35,7 @@ from portfolio_manager.storage.queries import (
     query_watchlist,
     remove_from_watchlist,
     save_alert_monitor_on,
+    search_yahoo_finance_instruments,
 )
 from portfolio_manager.utils.logs import hide_secrets
 
@@ -40,6 +44,14 @@ LATEST_ALERTS = 20
 TEST_MESSAGE = 'Portfolio Manager: test message of the price alerts'
 OWN_CURRENCY = 'own'  # value of the currency choice: the listing's own currency
 DEFAULT_CURRENCY = 'CHF'  # of a typed listing, if an account has it
+# names of the exchanges of Yahoo Finance listings (Yahoo's codes), in the search of the watchlist
+EXCHANGES = {
+    'EBS': 'SIX', 'AMS': 'Amsterdam', 'MIL': 'Milan', 'LSE': 'London', 'GER': 'Xetra', 'FRA': 'Frankfurt',
+    'PAR': 'Paris', 'BRU': 'Brussels', 'MCE': 'Madrid', 'STU': 'Stuttgart', 'MUN': 'Munich', 'DUS': 'Düsseldorf',
+    'BER': 'Berlin', 'HAM': 'Hamburg', 'VIE': 'Vienna', 'NYQ': 'NYSE', 'NMS': 'Nasdaq', 'NGM': 'Nasdaq',
+    'PCX': 'NYSE Arca', 'ASE': 'NYSE American', 'BTS': 'Cboe', 'TOR': 'Toronto', 'ASX': 'ASX',
+}  # fmt: skip
+TICKER_TEXT = re.compile(r'^[A-Za-z0-9^][A-Za-z0-9.\-=^]*$')  # typed text that can be a Yahoo ticker
 
 
 def number(value) -> str:
@@ -321,8 +333,14 @@ def build_content_alerts() -> html.Div:
                     dbc.Row(
                         [
                             dbc.Col(
-                                dbc.Input(id='alerts-new-ticker', placeholder='Yahoo Finance ticker, e.g. IWDA.L'),
-                                width=3,
+                                dcc.Dropdown(
+                                    id='alerts-new-ticker',
+                                    placeholder='Search: ticker, Degiro symbol, ISIN or name',
+                                    options=[],
+                                    searchable=True,
+                                    clearable=True,
+                                ),
+                                width=4,
                             ),
                             dbc.Col(
                                 dbc.InputGroup(
@@ -392,7 +410,6 @@ def update_monitor(on: bool, n_intervals) -> tuple[str, list, html.Table | html.
     Output('alerts-add-result', 'children'),
     Output('alerts-new-ticker', 'value'),
     Input('alerts-add', 'n_clicks'),
-    Input('alerts-new-ticker', 'n_submit'),
     Input({'type': 'alerts-remove', 'ticker': ALL, 'currency': ALL}, 'n_clicks'),  # the keys of the buttons' ids
     Input({'type': 'alerts-watch', 'ticker': ALL, 'currencies': ALL}, 'n_clicks'),
     Input('alerts-watch-held', 'n_clicks'),
@@ -401,7 +418,7 @@ def update_monitor(on: bool, n_intervals) -> tuple[str, list, html.Table | html.
     State('alerts-new-currency', 'value'),
     prevent_initial_call=True,
 )
-def update_watchlist(n_add, n_submit, n_remove, n_watch, n_held, n_all, ticker: str | None, currency: str | None):
+def update_watchlist(n_add, n_remove, n_watch, n_held, n_all, ticker: str | None, currency: str | None):
     """Add the entered listing or portfolio listings (their history downloaded first) or remove one, then redraw the
     watchlist and the portfolio instruments.
     """
@@ -425,11 +442,53 @@ def update_watchlist(n_add, n_submit, n_remove, n_watch, n_held, n_all, ticker: 
             parts = [first if len(entries) == 1 else f'{added} added', *errors]
         message = '; '.join(parts)
         return watchlist_table(), portfolio_table(), message, no_update
+    if not ticker:
+        return no_update, no_update, 'Search for an instrument first', no_update
     with user_download():
-        error = watch_listing(ticker or '', None if currency in (None, OWN_CURRENCY) else currency)
+        error = watch_listing(ticker, None if currency in (None, OWN_CURRENCY) else currency)
     if error is not None:
         return no_update, no_update, error, no_update
-    return watchlist_table(), portfolio_table(), f'{ticker.strip().upper()} added', ''
+    return watchlist_table(), portfolio_table(), f'{ticker.strip().upper()} added', None
+
+
+def search_options(text: str) -> list[dict]:
+    """The listings matching a typed text (search_yahoo_finance_instruments), as options of the search: ticker, name,
+    exchange and currency of its prices; a text that can be a ticker but starts no stored ticker gets an option to look
+    it up on Yahoo Finance (its history downloaded when it is added).
+    """
+    found = search_yahoo_finance_instruments(text)
+    currencies = listing_currencies(found['ticker'].tolist())  # corrected where Yahoo reports a wrong one
+    options = []
+    for r in found.itertuples():
+        place = [EXCHANGES.get(r.exchange, r.exchange) if isinstance(r.exchange, str) else None,
+                 currencies.get(r.ticker)]  # fmt: skip
+        place = ', '.join(p for p in place if p)
+        label = (
+            r.ticker + (f': {r.name}' if isinstance(r.name, str) and r.name else '') + (f' ({place})' if place else '')
+        )
+        # the dropdown filters the options while typing: let it match what the search matched
+        options.append({'label': label, 'value': r.ticker, 'search': ' '.join([text, label, str(r.isin)])})
+    typed = text.strip().upper()
+    if TICKER_TEXT.match(typed) and not any(t.upper().startswith(typed) for t in found['ticker']):
+        options.append({'label': f'{typed}: look it up on Yahoo Finance', 'value': typed, 'search': text})
+    return options
+
+
+@callback(
+    Output('alerts-new-ticker', 'options'),
+    Input('alerts-new-ticker', 'search_value'),
+    State('alerts-new-ticker', 'value'),
+    State('alerts-new-ticker', 'options'),
+    prevent_initial_call=True,
+)
+def search_listings(text: str | None, value: str | None, options: list | None) -> list:
+    """List the listings matching the typed text; the picked one stays among them."""
+    if not text or not text.strip():
+        raise PreventUpdate  # keep the options, so that the picked listing stays displayed
+    new_options = search_options(text)
+    if value is not None and value not in [o['value'] for o in new_options]:
+        new_options += [o for o in (options or []) if o['value'] == value]
+    return new_options
 
 
 @callback(

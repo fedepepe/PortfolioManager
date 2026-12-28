@@ -669,20 +669,24 @@ def query_yahoo_tickers_with_history() -> list[str]:
 
 
 def search_yahoo_finance_instruments(text: str, limit: int = 20) -> pd.DataFrame:
-    """Instruments whose Yahoo ticker or ISIN (the Degiro ISIN of the products mapped to the listing) starts with text
-    or, from 3 characters, whose name contains it; one row per ticker (ticker, name, isin, currency): ticker matches
-    first, then ISIN, then name matches.
+    """Instruments whose Yahoo ticker starts with text, whose fund has a Degiro product with that symbol (every listing
+    of the fund, e.g. VWRL: VWRL.AS, VWRL.SW, VWRD.L), whose ISIN (the Degiro ISIN of the products
+    mapped to the listing) starts with it or, from 3 characters, whose name contains it; one row per ticker (ticker,
+    name, isin, currency, exchange): ticker matches first, then symbol, then ISIN, then name matches.
     """
-    columns = ['ticker', 'name', 'isin', 'currency']
+    columns = ['ticker', 'name', 'isin', 'currency', 'exchange']
     text = text.strip()
     if not text:
         return pd.DataFrame(columns=columns)
     pattern = text.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')  # typed text taken literally
     instr = YahooInstrument
-    mapped = select(DegiroYahooMap.ticker).where(DegiroYahooMap.isin.ilike(f'{pattern}%', escape='\\'))
+    symbol_isins = select(Product.isin).where(func.upper(Product.symbol) == text.upper(), Product.isin.is_not(None))
+    by_symbol = select(DegiroYahooMap.ticker).where(DegiroYahooMap.isin.in_(symbol_isins))
+    by_isin = select(DegiroYahooMap.ticker).where(DegiroYahooMap.isin.ilike(f'{pattern}%', escape='\\'))
     conditions = [
         instr.ticker.ilike(f'{pattern}%', escape='\\'),
-        instr.ticker.in_(mapped),
+        instr.ticker.in_(by_symbol),
+        instr.ticker.in_(by_isin),
     ]
     if len(text) >= 3:
         conditions.append(

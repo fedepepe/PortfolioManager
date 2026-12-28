@@ -350,10 +350,11 @@ def build_content_alerts() -> html.Div:
                                             id='alerts-new-currency',
                                             options=currency_options(),
                                             value=default_currency(currency_options()),
+                                            style={'width': 'auto', 'flex': '0 0 auto'},  # as wide as its entries
                                         ),
                                     ]
                                 ),
-                                width=3,
+                                width='auto',
                             ),
                             dbc.Col(dbc.Button('Add', id='alerts-add', color='primary'), width='auto'),
                             dbc.Col(html.Div(id='alerts-add-result', className='text-muted'), width=6),

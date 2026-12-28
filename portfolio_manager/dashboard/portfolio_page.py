@@ -44,6 +44,7 @@ from portfolio_manager.dashboard.data_service import (
 )
 from portfolio_manager.dashboard.portfolio_data import UNKNOWN, AllocationRiskLabels, PortfolioData
 from portfolio_manager.market_data.history import listing_currencies, load_adjusted_closes, refresh_history
+from portfolio_manager.market_data.live import live_price
 from portfolio_manager.market_data.yahoo import is_yahoo_reachable
 from portfolio_manager.storage.queries import query_yahoo_instruments, search_yahoo_finance_instruments
 from portfolio_manager.utils.logs import hide_secrets
@@ -419,8 +420,9 @@ def search_instruments(search_value: str | None, value: str | None, options: lis
 )
 def update_instr_adj_close_fig(ticker: str | None, window: str | None, account_name: str) -> tuple:
     """Chart of the adjusted prices of the instrument picked in the search over the window, in its currency and in the
-    account's, the legend with the return over the window, and its title (the instrument, or why there is no chart);
-    its history is brought up to date when it is picked (not when the window changes).
+    account's, ending with today's live price during its session (never stored), the legend with the return over the
+    window, and its title (the instrument, or why there is no chart); its history and live price are downloaded when it
+    is picked (not when the window changes: the live price downloaded then is reused for a while).
     """
     if not ticker:  # cleared selection
         return get_fig_instr_adj_close(), '', [], no_update
@@ -431,11 +433,15 @@ def update_instr_adj_close_fig(ticker: str | None, window: str | None, account_n
     info = instruments.loc[ticker]
     name = next((n for n in (info['name_long'], info['name_short']) if isinstance(n, str) and n), ticker)
     currency = listing_currencies([ticker]).get(ticker, info['currency'])  # corrected if Yahoo reports a wrong one
-    # bring the stored history of the selected listing up to date (the whole history the first time)
+    # bring the stored history of the selected listing up to date (the whole history the first time), and get its
+    # live price
+    currencies = list(dict.fromkeys([currency, account.currency]))
+    live = live_price(ticker, currencies, download=False)  # the one downloaded at the pick, if recent
     if ctx.triggered_id == 'dropdown_instr' and is_yahoo_reachable():
         try:
             with user_download():
                 refresh_history(ticker)
+                live = live_price(ticker, currencies)
         except Exception as e:  # any download problem: the stored history is shown
             logger.warning('Yahoo Finance download failed for %s: %s', ticker, e)
     df = load_adjusted_closes([ticker])
@@ -452,13 +458,19 @@ def update_instr_adj_close_fig(ticker: str | None, window: str | None, account_n
         values = in_window(values, shown, prices.index[-1])
         if values.empty:
             continue
+        labels = [f'{day:%Y/%m/%d}' for day in values.index]
+        if curr in live and live[curr][1].date() > values.index[-1].date():  # today's live price, after the closes
+            price, at = live[curr]
+            values = pd.concat([values, pd.Series([price], index=[pd.Timestamp(at)])])
+            labels.append(f'{at:%Y/%m/%d %H:%M} (live)')
         fig.add_trace(
             go.Scatter(
                 x=values.index,
                 y=values.values,
+                text=labels,
                 name=with_window_return(f'{df.columns[0]} [{curr}]', returns_from_start(values)),
                 mode='lines',
-                hovertemplate='%{x|%Y/%m/%d}: %{y}<extra></extra>',
+                hovertemplate='%{text}: %{y}<extra></extra>',
             )
         )
     return with_ui_revision(fig, ticker, shown), name, options, value

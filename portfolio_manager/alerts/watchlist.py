@@ -7,7 +7,7 @@ from datetime import date
 
 import pandas as pd
 
-from portfolio_manager.alerts.currency import conversion, converted_closes
+from portfolio_manager.alerts.currency import conversion, converted_closes, needed_pairs
 from portfolio_manager.alerts.rules import WINDOW_MONTHS, window_extremes
 from portfolio_manager.backtest.workflows import load_backtest_data
 from portfolio_manager.brokers.base import broker_adapter
@@ -43,9 +43,9 @@ def watch_listing(ticker: str, currency: str | None = None) -> str | None:
     if listing_currency is None:
         return f'{ticker}: its currency is not known on Yahoo Finance'
     currency = currency or major_currency(listing_currency)[0]
-    pair, _ = conversion(listing_currency, currency)
-    if pair is not None and refresh_history(pair) == 'not found':
-        return f'{ticker}: no exchange rate {pair} on Yahoo Finance'
+    for pair in needed_pairs(ticker, currency):  # of its closes and of its live prices
+        if refresh_history(pair) == 'not found':
+            return f'{ticker}: no exchange rate {pair} on Yahoo Finance'
     add_to_watchlist(ticker, currency)
     return None
 

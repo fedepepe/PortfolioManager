@@ -1,12 +1,16 @@
 """The prices of the watchlist in the currency of its alerts: the listing's prices (in hundredths of a currency, e.g.
 pence, converted to the currency) times the daily exchange rate of the Yahoo Finance pair, e.g. USDCHF=X for a USD
 listing watched in CHF.
+
+The live prices of a listing are in the currency Yahoo reports for it, which is not always the currency of its daily
+closes: when the mapping found the closes in another one (yahoo_currency_fixes), e.g. VDET.SW, labelled CHF, whose
+daily history comes from its USD line but whose intraday prices from its CHF line.
 """
 
 import pandas as pd
 
 from portfolio_manager.market_data.history import listing_currencies, major_currency
-from portfolio_manager.storage.queries import query_watchlist
+from portfolio_manager.storage.queries import query_watchlist, query_yahoo_instruments
 
 
 def fx_ticker(currency: str, target: str) -> str:
@@ -33,9 +37,26 @@ def converted_closes(closes: pd.Series, factor: float, rates: pd.Series | None) 
     return (closes * factor * on_day).dropna()
 
 
+def live_currencies(tickers: list[str]) -> dict[str, str]:
+    """Currency of the live (intraday) prices of each listing: as Yahoo reports it, otherwise that of its closes;
+    listings without a known currency are left out.
+    """
+    currencies = listing_currencies(tickers)
+    currencies.update(query_yahoo_instruments(tickers)['currency'].dropna().to_dict())
+    return currencies
+
+
+def needed_pairs(ticker: str, currency: str) -> list[str]:
+    """The exchange rates an entry of the watchlist needs: of its closes and of its live prices."""
+    pairs = [conversion(c[ticker], currency)[0] for c in (listing_currencies([ticker]), live_currencies([ticker]))
+             if ticker in c]  # fmt: skip
+    return list(dict.fromkeys(p for p in pairs if p is not None))
+
+
 def watchlist_listings() -> list[str]:
     """The listings of the watchlist and the exchange rates its alerts need, without duplicates."""
     entries = query_watchlist()
-    currencies = listing_currencies(sorted({ticker for ticker, _ in entries}))
-    pairs = [conversion(currencies[t], c)[0] for t, c in entries if t in currencies]
+    tickers = sorted({ticker for ticker, _ in entries})
+    closes, live = listing_currencies(tickers), live_currencies(tickers)
+    pairs = [conversion(c[t], cur)[0] for t, cur in entries for c in (closes, live) if t in c]
     return list(dict.fromkeys([t for t, _ in entries] + [p for p in pairs if p is not None]))

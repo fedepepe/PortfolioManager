@@ -524,3 +524,39 @@ def test_the_upgrade_keeps_the_watchlist_and_alerts_in_their_listing_currency(te
     assert sql.query_watchlist() == [('X', 'GBP')]
     [(breach, sent)] = sql.query_price_alerts()
     assert (breach.ticker, breach.currency, breach.window_months, sent) == ('X', 'GBP', 3, None)
+
+
+def test_live_prices_in_the_currency_yahoo_reports(temp_db):
+    # VDET.SW: labelled CHF by Yahoo, daily closes in USD (currency fix), live prices from its CHF line
+    store_closes('VDET.SW', closes({'2026-06-12': 41.21}, base=42.0), name='EM bonds', currency='CHF')
+    sql.save_currency_fix('VDET.SW', 'CHF', 'USD', 0.0, 1)
+    store_closes('USDCHF=X', closes({}, base=0.8646), name='USD/CHF', currency='CHF')
+    store_closes('CHFUSD=X', closes({}, base=1 / 0.8646), name='CHF/USD', currency='USD')
+    for currency in ('USD', 'CHF'):
+        sql.add_to_watchlist('VDET.SW', currency)
+    sql.save_alert_monitor_on(True)
+    fakes = Fakes(at('2026-06-15', 10))
+    now = pd.Timestamp('2026-06-15 09:00', tz=MARKET_TIME_ZONE)
+    fakes.prices = {'VDET.SW': (35.877, now)}  # 41.50 USD: above the lows, in either currency
+    monitor = fakes.monitor()
+    monitor.step()
+    assert fakes.sent == [] and monitor.status.stale == ()
+    fakes.prices = {'VDET.SW': (35.0, now)}  # 40.48 USD, 35.00 CHF: below the lowest closes
+    fakes.now += POLL_EVERY
+    monitor.step()
+    assert sorted(fakes.sent) == [
+        'VDET.SW (EM bonds): 12-month low in CHF\n'
+        '35.00 CHF at 09:00 on 15 Jun 2026; lowest close 35.63 CHF on 12 Jun 2026',
+        'VDET.SW (EM bonds): 12-month low in USD\n'
+        '40.48 USD (35.00 CHF) at 09:00 on 15 Jun 2026; lowest close 41.21 USD on 12 Jun 2026',
+    ]
+
+
+def test_an_entry_needs_the_rates_of_its_closes_and_of_its_live_prices(temp_db):
+    from portfolio_manager.alerts.currency import needed_pairs, watchlist_listings
+
+    store_closes('VDET.SW', closes({}), currency='CHF')
+    sql.save_currency_fix('VDET.SW', 'CHF', 'USD', 0.0, 1)
+    assert needed_pairs('VDET.SW', 'USD') == ['CHFUSD=X'] and needed_pairs('VDET.SW', 'CHF') == ['USDCHF=X']
+    sql.add_to_watchlist('VDET.SW', 'EUR')
+    assert watchlist_listings() == ['VDET.SW', 'USDEUR=X', 'CHFEUR=X']

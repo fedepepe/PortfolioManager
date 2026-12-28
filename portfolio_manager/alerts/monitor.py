@@ -19,7 +19,7 @@ from zoneinfo import ZoneInfo
 
 import pandas as pd
 
-from portfolio_manager.alerts.currency import conversion, converted_closes
+from portfolio_manager.alerts.currency import conversion, converted_closes, live_currencies
 from portfolio_manager.alerts.rules import WINDOW_MONTHS, AlertKind, Breach, breaches
 from portfolio_manager.alerts.telegram import send_message
 from portfolio_manager.config.settings import DATA_DIR
@@ -177,9 +177,11 @@ class AlertMonitor:
             self.status = replace(self.status, last_poll=now, prices=0)
             return None
         tickers = sorted({ticker for ticker, _ in entries})
-        currencies = listing_currencies(tickers)
+        currencies, live_in = listing_currencies(tickers), live_currencies(tickers)
         conversions = {(t, c): conversion(currencies[t], c) for t, c in entries if t in currencies}
-        pairs = sorted({pair for pair, _ in conversions.values() if pair is not None})
+        live_conversions = {(t, c): conversion(live_in[t], c) for t, c in entries if t in live_in}
+        pairs = {pair for pair, _ in [*conversions.values(), *live_conversions.values()] if pair is not None}
+        pairs = sorted(pairs)
         try:
             prices = self._prices(tickers + pairs)
         except Exception as e:
@@ -204,22 +206,30 @@ class AlertMonitor:
                 stale.append(f'{ticker} ({currency})')
                 continue
             pair, factor = conversions[(ticker, currency)]
-            if ticker not in fresh or (pair is not None and pair not in fresh):
+            live_pair, live_factor = live_conversions[(ticker, currency)]
+            rate = self._rate(live_pair, prices, earlier, fresh, now)
+            if ticker not in fresh or (pair is not None and pair not in fresh) or rate is None:
                 stale.append(f'{ticker} ({currency})')
                 continue
-            rate = 1.0
-            if pair is not None:  # today's rate, otherwise the last close
-                pair_price = prices.get(pair)
-                live = pair_price is not None and _market_time(pair_price[1]).date() == now.date()
-                rate = pair_price[0] if live else float(earlier[pair].iloc[-1])
             series = converted_closes(earlier[ticker], factor, earlier[pair] if pair is not None else None)
-            for breach in breaches(ticker, series, price * factor * rate, price_at.to_pydatetime(), currency):
-                if pair is not None or factor != 1.0:
-                    breach = replace(breach, listing_price=float(price), listing_currency=currencies[ticker])
+            in_currency = price * live_factor * rate  # the live price, in its own currency (live_currencies)
+            for breach in breaches(ticker, series, in_currency, price_at.to_pydatetime(), currency):
+                if live_pair is not None or live_factor != 1.0:
+                    breach = replace(breach, listing_price=float(price), listing_currency=live_in[ticker])
                 if save_price_alert(breach, detected_at=now.replace(tzinfo=None)):
                     logger.info('Price alert: %s', alert_message(breach).replace('\n', ', '))
         self.status = replace(self.status, last_poll=now, prices=received, stale=tuple(stale))
         return None
+
+    @staticmethod
+    def _rate(pair: str | None, prices: dict, earlier: dict, fresh: set, now: datetime) -> float | None:
+        """The exchange rate of a pair now: today's, otherwise its last close (None if not recent); 1 without one."""
+        if pair is None:
+            return 1.0
+        pair_price = prices.get(pair)
+        if pair_price is not None and _market_time(pair_price[1]).date() == now.date():
+            return pair_price[0]
+        return float(earlier[pair].iloc[-1]) if pair in fresh else None
 
     def send_unsent(self) -> str | None:
         """Send the alerts not sent yet, from the oldest; stops at the first failure and returns its error."""

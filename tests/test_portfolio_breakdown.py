@@ -65,3 +65,15 @@ def test_breakdowns_largest_first_cash_then_unknown_last():
     regions = breakdown(holdings, 'region')  # the invested part only
     assert regions.index.tolist() == ['Euro Area', 'Global', UNKNOWN]
     assert regions['weight'].tolist() == pytest.approx([0.2 / 0.85, 0.15 / 0.85, 0.5 / 0.85])
+
+
+def test_the_geography_footnote_is_inside_the_chart():
+    # in the chart's bottom margin: its card keeps the height of the other pie charts
+    from portfolio_manager.dashboard.portfolio_page import GEOGRAPHY_FOOTNOTE, get_fig_breakdown
+
+    table = pd.DataFrame({'weight': [0.6, 0.4], 'symbols': ['A', 'B']}, index=['Europe', 'North America'])
+    fig = get_fig_breakdown(table, 'Geography allocation', GEOGRAPHY_FOOTNOTE)
+    assert fig.layout.title.text == 'Geography allocation' and fig.layout.height is None
+    note = fig.layout.annotations[0]
+    assert note.text == GEOGRAPHY_FOOTNOTE and (note.yref, note.y, note.yanchor) == ('paper', 0, 'top')
+    assert get_fig_breakdown(table, 'Asset class allocation').layout.annotations == ()

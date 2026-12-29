@@ -224,8 +224,13 @@ def get_fig_risk_contrib(pf_data: PortfolioData) -> go.Figure:
 UNKNOWN_COLOR = '#7f7f7f'  # the Unknown slice, grey
 
 
-def get_fig_breakdown(table: pd.DataFrame, title: str) -> go.Figure:
-    """Weights by region or asset class (see portfolio_data.breakdown), with the instruments of each slice."""
+GEOGRAPHY_FOOTNOTE = 'Breakdown of the invested part only'
+
+
+def get_fig_breakdown(table: pd.DataFrame, title: str, footnote: str | None = None) -> go.Figure:
+    """Weights by region or asset class (see portfolio_data.breakdown), with the instruments of each slice; the
+    footnote, if any, in the bottom margin of the chart (the card keeps the height of the others).
+    """
     colors = [
         UNKNOWN_COLOR if label == UNKNOWN else px.colors.qualitative.Plotly[n % len(px.colors.qualitative.Plotly)]
         for n, label in enumerate(table.index)
@@ -243,7 +248,27 @@ def get_fig_breakdown(table: pd.DataFrame, title: str) -> go.Figure:
                 sort=False,
             )
         ],
-        layout=go.Layout(title=dict(text=title), legend=PIE_LEGEND, template=LAYOUT_TEMPLATE),
+        layout=go.Layout(
+            title=dict(text=title),
+            legend=PIE_LEGEND,
+            template=LAYOUT_TEMPLATE,
+            annotations=[
+                dict(
+                    text=footnote,
+                    xref='paper',
+                    yref='paper',
+                    x=0,
+                    y=0,
+                    xanchor='left',
+                    yanchor='top',
+                    yshift=-20,
+                    showarrow=False,
+                    font=dict(size=12, color='rgba(242, 245, 250, 0.6)'),
+                )
+            ]
+            if footnote
+            else [],
+        ),
     )
 
 
@@ -346,8 +371,8 @@ def render_portfolio(account_name: str, data_version) -> tuple:
         get_fig_allocation(pf_data),
         get_fig_corr(pf_data),
         get_fig_risk_contrib(pf_data),
-        get_fig_breakdown(pf_data.geography_df, 'Geography (invested part)'),
-        get_fig_breakdown(pf_data.asset_classes_df, 'Asset classes'),
+        get_fig_breakdown(pf_data.geography_df, 'Geography allocation', GEOGRAPHY_FOOTNOTE),
+        get_fig_breakdown(pf_data.asset_classes_df, 'Asset class allocation'),
     )
     hint = available_update(account)
     color = UPDATE_AVAILABLE_COLOR if hint else UPDATE_COLOR

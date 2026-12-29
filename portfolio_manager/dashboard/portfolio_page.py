@@ -111,8 +111,8 @@ def build_content_portfolio(account: Account):
                         ),
                         figure_card('fig_comp', 'pf-alloc'),
                         figure_card('fig_risk_contrib', 'pf-risk'),
-                        figure_card('fig_geography', 'pf-geo'),
                         figure_card('fig_asset_classes', 'pf-classes'),
+                        figure_card('fig_geography', 'pf-geo'),
                         figure_card('fig_corr', 'pf-corr'),
                         html.Div(
                             card_wrapper(

@@ -49,3 +49,23 @@
         order: 8;
     }
 }
+
+/* cards as tall as their row (.pf-fill: the correlations, next to the performance table or the instrument search),
+   their chart filling them (responsive graph, portfolio_page.figure_card): every wrapper between them grows (the
+   card's, dcc.Loading's), not the others (the spinner's place) */
+.pf-fill {
+    align-self: stretch;
+    display: flex;
+    flex-direction: column;
+}
+
+.pf-fill div:has(.dash-graph) {
+    flex: 1 1 auto;
+    display: flex;
+    flex-direction: column;
+}
+
+.pf-fill .dash-graph {
+    flex: 1 1 auto;
+    min-height: 450px; /* plotly's default height, when the row is not taller */
+}

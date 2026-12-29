@@ -60,14 +60,16 @@ PIE_LEGEND = dict(orientation='v', x=1.02, xanchor='left', y=0.5, yanchor='middl
 
 
 # DASHBOARD
-def figure_card(graph_id: str, position: str, windows: bool = False) -> html.Div:
+def figure_card(graph_id: str, position: str, windows: bool = False, fill: bool = False) -> html.Div:
     """A figure in its card, at its place in the grid of the page (position: its class in assets/portfolio.css); with
-    windows, the buttons of its time windows above it.
+    windows, the buttons of its time windows above it; filling (without windows), the chart as tall as its card (its
+    height set by the page's styles: .pf-fill).
     """
     if windows:
         card = card_wrapper(windowed_graph(graph_id))
     else:
-        card = loading_wrapper(card_wrapper(dcc.Graph(id=graph_id, figure=get_fig_empty())))
+        graph = dcc.Graph(id=graph_id, figure=get_fig_empty(), responsive=True if fill else 'auto')
+        card = loading_wrapper(card_wrapper(graph))
     return html.Div(card, className=f'pf-card {position}')
 
 
@@ -113,7 +115,7 @@ def build_content_portfolio(account: Account):
                         figure_card('fig_risk_contrib', 'pf-risk'),
                         figure_card('fig_asset_classes', 'pf-classes'),
                         figure_card('fig_geography', 'pf-geo'),
-                        figure_card('fig_corr', 'pf-corr'),
+                        figure_card('fig_corr', 'pf-corr pf-fill', fill=True),
                         html.Div(
                             card_wrapper(
                                 [
@@ -173,6 +175,10 @@ def get_fig_allocation(pf_data: PortfolioData) -> go.Figure:
 
 
 # ASSET CORRELATION MATRIX HEATMAP
+CORR_TOP_MARGIN = 70  # pixels above the matrix, for the title
+CORR_BOTTOM_MARGIN = 20  # under it, grown to fit the symbols (automargin)
+
+
 def get_fig_corr(pf_data: PortfolioData) -> go.Figure:
     """Correlation matrix of the weekly returns of the instruments."""
     corr_df = compute_corr_mat(pf_data.returns_adj_weekly_df)
@@ -194,8 +200,11 @@ def get_fig_corr(pf_data: PortfolioData) -> go.Figure:
         ],
         layout=go.Layout(
             title=dict(text='Asset correlation matrix'),
+            # the symbols under the matrix, next to its filled lower triangle (clear of the title); horizontal, or
+            # upright when they do not fit
+            margin=dict(t=CORR_TOP_MARGIN, b=CORR_BOTTOM_MARGIN),
             template=LAYOUT_TEMPLATE,
-            xaxis=dict(side='top', scaleanchor='y', constrain='domain'),
+            xaxis=dict(side='bottom', scaleanchor='y', constrain='domain', automargin=True, autotickangles=[0, 90]),
             yaxis=dict(scaleanchor='x', constrain='domain'),
         ),
     )

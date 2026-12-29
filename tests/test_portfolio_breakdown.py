@@ -77,3 +77,21 @@ def test_the_geography_footnote_is_inside_the_chart():
     note = fig.layout.annotations[0]
     assert note.text == GEOGRAPHY_FOOTNOTE and (note.yref, note.y, note.yanchor) == ('paper', 0, 'top')
     assert get_fig_breakdown(table, 'Asset class allocation').layout.annotations == ()
+
+
+def test_the_correlation_title_is_clear_of_the_symbols_and_the_chart_fills_its_card():
+    from types import SimpleNamespace
+
+    import numpy as np
+
+    from portfolio_manager.dashboard.portfolio_page import CORR_TOP_MARGIN, figure_card, get_fig_corr
+
+    returns = pd.DataFrame(np.random.default_rng(1).normal(size=(30, 3)), columns=[1, 2, 3])
+    prods = pd.DataFrame({'symbol': ['IT0005441883', 'IWDC', 'MINT']}, index=[1, 2, 3])
+    fig = get_fig_corr(SimpleNamespace(returns_adj_weekly_df=returns, prod_df=prods))
+    # the symbols under the matrix (next to its lower triangle), clear of the title
+    assert fig.layout.xaxis.side == 'bottom' and fig.layout.xaxis.automargin is True
+    assert fig.layout.margin.t == CORR_TOP_MARGIN
+    graph = figure_card('fig_corr', 'pf-corr', fill=True).children.children.children
+    assert graph.responsive is True  # as tall as its card, stretched to its row (assets/portfolio.css)
+    assert figure_card('fig_comp', 'pf-alloc').children.children.children.responsive == 'auto'

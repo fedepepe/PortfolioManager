@@ -127,11 +127,13 @@ def title_id(graph_id: str) -> str:
     return f'{graph_id}-title'
 
 
-def windowed_graph(graph_id: str, figure: go.Figure | None = None, title: str = '') -> html.Div:
+def windowed_graph(graph_id: str, figure: go.Figure | None = None, title: str = '', fill: bool = False) -> html.Div:
     """A chart with its time-window buttons and its title at the top left, over the chart's top margin (keep it at
-    least WINDOW_HEADER_MARGIN); the spinner over the chart only, the buttons stay visible (assets/windows.css).
+    least WINDOW_HEADER_MARGIN); the spinner over the chart only, the buttons stay visible (assets/windows.css);
+    filling, the chart as tall as its container (its height set by the page's styles).
     """
-    graph = dcc.Graph(id=graph_id, figure=figure if figure is not None else get_fig_empty())
+    figure = figure if figure is not None else get_fig_empty()
+    graph = dcc.Graph(id=graph_id, figure=figure, responsive=True if fill else 'auto')
     header = html.Div(
         [window_buttons(graph_id), html.Span(title, id=title_id(graph_id), className='window-title')],
         className='window-header',
@@ -197,6 +199,11 @@ def with_window_return(label: str, returns: pd.Series) -> str:
     return f'{label} {returns.iloc[-1]:+.1%}' if len(returns) else label
 
 
+# legend of the cumulative returns, across under the plot (under the dates and their title): the bottom margin
+# leaves room for both
+RETURNS_LEGEND = dict(orientation='h', x=0.5, xanchor='center', yref='container', y=0.01, yanchor='bottom')
+RETURNS_BOTTOM_MARGIN = 110
+
 # legend inside a line chart (legend_inside): its size estimated as fractions of the plot (its pixels are not known
 # on the server), enough to pick the emptiest corner
 LEGEND_WIDTH = 0.3
@@ -251,13 +258,15 @@ def legend_inside(fig: go.Figure) -> go.Figure:
 
 def get_fig_cum_returns(levels: dict[str, pd.Series], window: str = ALL_WINDOW) -> go.Figure:
     """Cumulative returns of the series (label -> levels, see returns_from_start) over the time window, each from 0% on
-    its first day, the legend with the return over the window; the window ends on the last day of the first series.
+    its first day, the legend (under the plot, across) with the return over the window; the window ends on the last
+    day of the first series.
     """
     fig = go.Figure(
         layout=go.Layout(
             template=LAYOUT_TEMPLATE,
             yaxis=dict(title=dict(text=CUM_TWR_LABEL), tickformat='.0%'),
-            margin=dict(t=WINDOW_HEADER_MARGIN),
+            legend=RETURNS_LEGEND,
+            margin=dict(t=WINDOW_HEADER_MARGIN, b=RETURNS_BOTTOM_MARGIN),
         )
     )
     end = next(iter(levels.values())).dropna().index[-1]
@@ -272,7 +281,7 @@ def get_fig_cum_returns(levels: dict[str, pd.Series], window: str = ALL_WINDOW) 
                 hovertemplate='%{x|%Y/%m/%d}: %{y:.2%}<extra></extra>',
             )
         )
-    return legend_inside(fig)
+    return fig
 
 
 def compute_corr_mat(df) -> pd.DataFrame:

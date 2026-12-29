@@ -62,11 +62,11 @@ PIE_LEGEND = dict(orientation='v', x=1.02, xanchor='left', y=0.5, yanchor='middl
 # DASHBOARD
 def figure_card(graph_id: str, position: str, windows: bool = False, fill: bool = False) -> html.Div:
     """A figure in its card, at its place in the grid of the page (position: its class in assets/portfolio.css); with
-    windows, the buttons of its time windows above it; filling (without windows), the chart as tall as its card (its
-    height set by the page's styles: .pf-fill).
+    windows, the buttons of its time windows above it; filling, the chart as tall as its card (its height set by the
+    page's styles: .pf-fill).
     """
     if windows:
-        card = card_wrapper(windowed_graph(graph_id))
+        card = card_wrapper(windowed_graph(graph_id, fill=fill))
     else:
         graph = dcc.Graph(id=graph_id, figure=get_fig_empty(), responsive=True if fill else 'auto')
         card = loading_wrapper(card_wrapper(graph))
@@ -107,7 +107,7 @@ def build_content_portfolio(account: Account):
                     # two cards per row, four on wide screens (assets/portfolio.css)
                     className='pf-grid',
                     children=[
-                        figure_card('fig_navs', 'pf-nav', windows=True),
+                        figure_card('fig_navs', 'pf-nav pf-fill', windows=True, fill=True),
                         html.Div(
                             loading_wrapper(card_wrapper(html.Div(id='table_perf'))), className='pf-card pf-metrics'
                         ),

@@ -50,9 +50,9 @@
     }
 }
 
-/* cards as tall as their row (.pf-fill: the correlations, next to the performance table or the instrument search),
-   their chart filling them (responsive graph, portfolio_page.figure_card): every wrapper between them grows (the
-   card's, dcc.Loading's), not the others (the spinner's place) */
+/* cards as tall as their row (.pf-fill: the returns chart and the correlations, next to the performance table or the
+   instrument search), their chart filling them (responsive graph, portfolio_page.figure_card): every wrapper between
+   them grows (the card's, the windowed chart's, dcc.Loading's), not the others (the spinner's place, the header) */
 .pf-fill {
     align-self: stretch;
     display: flex;

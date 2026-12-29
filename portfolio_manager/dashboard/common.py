@@ -197,6 +197,58 @@ def with_window_return(label: str, returns: pd.Series) -> str:
     return f'{label} {returns.iloc[-1]:+.1%}' if len(returns) else label
 
 
+# legend inside a line chart (legend_inside): its size estimated as fractions of the plot (its pixels are not known
+# on the server), enough to pick the emptiest corner
+LEGEND_WIDTH = 0.3
+LEGEND_ENTRY_HEIGHT = 0.07
+LEGEND_MARGIN = 0.01  # between the legend and the edges of the plot
+LEGEND_CORNERS = [('left', 'top'), ('right', 'top'), ('left', 'bottom'), ('right', 'bottom')]  # preferred first
+
+
+def legend_corner(fig: go.Figure) -> tuple[str, str]:
+    """The corner of the plot where a vertical legend of its traces covers the fewest of their points (the first
+    of LEGEND_CORNERS on a tie), the points placed by their position within the ranges of all the traces.
+    """
+    points = []
+    for trace in fig.data:
+        x = pd.to_datetime(pd.Series(trace.x), errors='coerce')
+        y = pd.to_numeric(pd.Series(trace.y), errors='coerce')
+        points.append(pd.DataFrame({'x': x.astype('int64', errors='ignore'), 'y': y}).dropna())
+    xy = pd.concat(points) if points else pd.DataFrame(columns=['x', 'y'])
+    if xy.empty:
+        return LEGEND_CORNERS[0]
+    xy = xy.astype(float)
+    span = (xy.max() - xy.min()).replace(0.0, 1.0)
+    xy = (xy - xy.min()) / span  # 0..1 across the plot
+    width, height = LEGEND_WIDTH, LEGEND_ENTRY_HEIGHT * len(fig.data) + 2 * LEGEND_MARGIN
+
+    def covered(corner: tuple[str, str]) -> int:
+        in_x = xy['x'] <= width if corner[0] == 'left' else xy['x'] >= 1 - width
+        in_y = xy['y'] >= 1 - height if corner[1] == 'top' else xy['y'] <= height
+        return int((in_x & in_y).sum())
+
+    return min(LEGEND_CORNERS, key=covered)  # min keeps the first of the corners covering the fewest
+
+
+def legend_inside(fig: go.Figure) -> go.Figure:
+    """The legend of a line chart, one entry per line, inside the plot in its emptiest corner (legend_corner): clear
+    of the window buttons, the title and the toolbar above the plot; on a translucent background.
+    """
+    side, edge = legend_corner(fig)
+    return fig.update_layout(
+        legend=dict(
+            orientation='v',
+            x=LEGEND_MARGIN if side == 'left' else 1 - LEGEND_MARGIN,
+            xanchor=side,
+            y=1 - LEGEND_MARGIN if edge == 'top' else LEGEND_MARGIN,
+            yanchor=edge,
+            bgcolor='rgba(17, 17, 17, 0.7)',  # the dark theme's background, translucent
+            bordercolor='rgba(242, 245, 250, 0.3)',
+            borderwidth=1,
+        )
+    )
+
+
 def get_fig_cum_returns(levels: dict[str, pd.Series], window: str = ALL_WINDOW) -> go.Figure:
     """Cumulative returns of the series (label -> levels, see returns_from_start) over the time window, each from 0% on
     its first day, the legend with the return over the window; the window ends on the last day of the first series.
@@ -205,8 +257,6 @@ def get_fig_cum_returns(levels: dict[str, pd.Series], window: str = ALL_WINDOW) 
         layout=go.Layout(
             template=LAYOUT_TEMPLATE,
             yaxis=dict(title=dict(text=CUM_TWR_LABEL), tickformat='.0%'),
-            # the legend on the right of the header line, the window buttons on its left (windowed_graph)
-            legend=dict(orientation='h', yanchor='bottom', y=1.0, xanchor='right', x=1),
             margin=dict(t=WINDOW_HEADER_MARGIN),
         )
     )
@@ -222,7 +272,7 @@ def get_fig_cum_returns(levels: dict[str, pd.Series], window: str = ALL_WINDOW) 
                 hovertemplate='%{x|%Y/%m/%d}: %{y:.2%}<extra></extra>',
             )
         )
-    return fig
+    return legend_inside(fig)
 
 
 def compute_corr_mat(df) -> pd.DataFrame:

@@ -108,3 +108,23 @@ def test_saa_charts_over_a_window():
     assert [t.name for t in fig_weights.data] == ['A', 'B']
     # month ends, the current month's labelled at its end: twelve months from the end of December 2025
     assert fig_weights.data[0].x[0] == pd.Timestamp('2025-12-31') and len(fig_weights.data[0].x) == 13
+
+
+def test_the_legend_is_inside_the_plot_in_its_emptiest_corner():
+    import numpy as np
+    import plotly.graph_objects as go
+
+    from portfolio_manager.dashboard.common import get_fig_cum_returns, legend_corner, legend_inside
+
+    days = pd.bdate_range('2025-01-01', periods=300)
+    rising = pd.Series(np.linspace(1.0, 1.5, 300), index=days)
+    fig = get_fig_cum_returns({'Portfolio': rising, 'Benchmark': rising * 1.01})
+    legend = fig.layout.legend
+    assert (legend.orientation, legend.xanchor, legend.yanchor) == ('v', 'left', 'top') and legend.x < 0.1
+    assert legend_corner(get_fig_cum_returns({'A': rising[::-1].set_axis(days)})) == ('right', 'top')  # falling
+    valley = pd.Series(np.r_[np.linspace(1.5, 1.0, 150), np.linspace(1.0, 1.5, 150)], index=days)
+    assert legend_corner(get_fig_cum_returns({'A': valley}))[1] == 'bottom'  # a V leaves a lower corner
+    peak = pd.Series(np.r_[np.linspace(1.0, 1.5, 150), np.linspace(1.5, 1.0, 150)], index=days)
+    assert legend_corner(get_fig_cum_returns({'A': peak})) == ('left', 'top')  # a peak in the middle: the top left
+    # no lines yet: the first corner
+    assert legend_corner(go.Figure()) == ('left', 'top') and legend_inside(go.Figure()).layout.legend.xanchor == 'left'

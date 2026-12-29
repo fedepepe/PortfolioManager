@@ -24,6 +24,7 @@ from portfolio_manager.dashboard.common import (
     get_fig_cum_returns,
     get_fig_empty,
     in_window,
+    legend_inside,
     loading_wrapper,
     metrics_table,
     returns_from_start,
@@ -474,4 +475,4 @@ def update_instr_adj_close_fig(ticker: str | None, window: str | None, account_n
                 hovertemplate='%{text}: %{y}<extra></extra>',
             )
         )
-    return with_ui_revision(fig, ticker, shown), name, options, value
+    return with_ui_revision(legend_inside(fig), ticker, shown), name, options, value

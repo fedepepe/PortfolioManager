@@ -2,11 +2,12 @@
 run_alert_monitor): while switched on (Alerts page) and during the European market hours, it polls the latest prices of
 the watchlist every POLL_EVERY, records the breaches of the alert rule (alerts.rules) and sends them by Telegram.
 
-During the market hours it keeps Windows from going to sleep, and lets it sleep again outside them or when switched
-off; it cannot wake the computer. It looks at the switch every SWITCH_CHECK, and records what it did (with the time:
-it is running) for the Alerts page. An alert not sent (Telegram not reached or not configured) is sent at the next
-poll. The daily closes the rule compares with are the stored ones, kept up to date by the background update of the
-prices of the dashboard (analytics.price_updates, the watchlist first).
+From WAKE_BEFORE before the opening to the close it keeps Windows from going to sleep, and lets it sleep again
+outside them or when switched off. It cannot wake the computer itself: its scheduled task (alerts.logon_task) does, at
+the start of that time on weekdays, and the monitor then keeps it awake. It looks at the switch every SWITCH_CHECK,
+and records what it did (with the time: it is running) for the Alerts page. An alert not sent (Telegram not reached
+or not configured) is sent at the next poll. The daily closes the rule compares with are the stored ones, kept up to
+date by the background update of the prices of the dashboard (analytics.price_updates, the watchlist first).
 """
 
 import logging
@@ -45,6 +46,9 @@ MARKET_TIME_ZONE = ZoneInfo('Europe/Zurich')
 MARKET_OPEN = time(9, 0)  # European market hours, weekdays (holidays: no new prices, no alerts)
 MARKET_CLOSE = time(17, 30)
 POLL_EVERY = timedelta(minutes=5)
+# the scheduled task wakes the computer this long before the opening, and the monitor keeps it awake from then (a
+# computer woken by a timer and left alone sleeps again within minutes)
+WAKE_BEFORE = timedelta(minutes=10)
 SWITCH_CHECK = timedelta(minutes=1)  # between two looks at the switch (and two records of the status)
 # a listing whose last stored close is older is not checked (its windows would miss recent closes); a week covers
 # weekends and holidays
@@ -59,6 +63,16 @@ MONITOR_COMMAND = 'python tasks.py monitor-alerts'
 def market_open(now: datetime) -> bool:
     """True during the market hours (now: in the market time zone)."""
     return now.weekday() < 5 and MARKET_OPEN <= now.time() < MARKET_CLOSE
+
+
+def wake_time() -> time:
+    """The start of the time the computer is kept awake, WAKE_BEFORE before the opening (market time zone)."""
+    return (datetime.combine(datetime.min.date(), MARKET_OPEN) - WAKE_BEFORE).time()
+
+
+def awake_hours(now: datetime) -> bool:
+    """True from wake_time to the close, on weekdays (now: in the market time zone)."""
+    return now.weekday() < 5 and wake_time() <= now.time() < MARKET_CLOSE
 
 
 def next_opening(now: datetime) -> datetime:
@@ -133,14 +147,14 @@ class AlertMonitor:
             self._keep_awake(False)
 
     def step(self):
-        """One pass: keep the computer awake only while switched on and the market is open; then, if a poll is due,
-        poll and send; record the status.
+        """One pass: keep the computer awake only while switched on, from wake_time to the close; then, if a poll is
+        due (the market open), poll and send; record the status.
         """
         now = self._now()
-        active = query_alert_monitor_on() and market_open(now)
-        self._keep_awake(active)
+        on = query_alert_monitor_on()
+        self._keep_awake(on and awake_hours(now))
         last_poll = self.status.last_poll
-        if active and (last_poll is None or now - last_poll >= POLL_EVERY - timedelta(seconds=1)):
+        if on and market_open(now) and (last_poll is None or now - last_poll >= POLL_EVERY - timedelta(seconds=1)):
             error = self.poll(now)
             error = self.send_unsent() or error
             self.status = replace(self.status, last_error=error)

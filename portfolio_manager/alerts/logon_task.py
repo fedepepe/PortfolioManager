@@ -1,11 +1,17 @@
-"""The Windows scheduled task that starts the price alert monitor when the user logs in: hidden (pythonw, no console),
-as the user (no administrator rights), without time limit, on battery too; at most one copy (the monitor also checks
-it, see alerts.monitor). Created and removed with PowerShell (ScheduledTasks module).
+"""The Windows scheduled task that starts the price alert monitor when the user logs in, and wakes the computer on
+weekdays shortly before the opening of the markets (the monitor then keeps it awake, see alerts.monitor; the start it
+makes there is ignored if the monitor runs already). Hidden (pythonw, no console), as the user (no administrator
+rights), without time limit, on battery too; at most one copy (the monitor also checks it). Created and removed with
+PowerShell (ScheduledTasks module).
+
+A computer is woken only from sleep (not when shut down), and only if the power plan allows wake timers (Windows'
+default on mains power).
 """
 
 import os
 import subprocess
 import sys
+from datetime import date, datetime
 
 from portfolio_manager.config.settings import PROJECT_DIR
 
@@ -24,20 +30,32 @@ def pythonw_path() -> str:
     return os.path.join(os.path.dirname(sys.executable), 'pythonw.exe')
 
 
+def local_wake_time() -> str:
+    """The time the task wakes the computer, HH:MM in the computer's time zone (the triggers' time zone)."""
+    from portfolio_manager.alerts.monitor import MARKET_TIME_ZONE, wake_time
+
+    return f'{datetime.combine(date.today(), wake_time(), tzinfo=MARKET_TIME_ZONE).astimezone():%H:%M}'
+
+
 def install_script() -> str:
-    """PowerShell commands creating (or replacing) the task, then starting it."""
+    """PowerShell commands creating (or replacing) the task, then starting it (a running monitor is restarted)."""
     return '\n'.join(
         [
             '$ErrorActionPreference = "Stop"',
             '$user = "$env:USERDOMAIN\\$env:USERNAME"',
             f'$action = New-ScheduledTaskAction -Execute {quoted(pythonw_path())} '
             f"-Argument 'tasks.py monitor-alerts' -WorkingDirectory {quoted(PROJECT_DIR)}",
-            '$trigger = New-ScheduledTaskTrigger -AtLogOn -User $user',
-            '$settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) '
+            '$logon = New-ScheduledTaskTrigger -AtLogOn -User $user',
+            '$wake = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Monday,Tuesday,Wednesday,Thursday,Friday '
+            f'-At {local_wake_time()}',
+            '$settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -WakeToRun '
             f'-RestartCount {RESTART_COUNT} -RestartInterval (New-TimeSpan -Minutes {RESTART_AFTER_MINUTES}) '
             '-AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew',
             '$principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited',
-            f'Register-ScheduledTask -TaskName {quoted(TASK_NAME)} -Action $action -Trigger $trigger '
+            # a running monitor is stopped first, so that the one started runs the current code
+            f'if (Get-ScheduledTask -TaskName {quoted(TASK_NAME)} -ErrorAction SilentlyContinue) {{ '
+            f'Stop-ScheduledTask -TaskName {quoted(TASK_NAME)} }}',
+            f'Register-ScheduledTask -TaskName {quoted(TASK_NAME)} -Action $action -Trigger @($logon, $wake) '
             '-Settings $settings -Principal $principal '
             "-Description 'Price alerts of the Portfolio Manager (python tasks.py monitor-alerts)' -Force | Out-Null",
             f'Start-ScheduledTask -TaskName {quoted(TASK_NAME)}',

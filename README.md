@@ -192,7 +192,9 @@ account holding them (one entry per currency), a listing found with the search (
 name; a ticker not stored is looked up on Yahoo) in the currency chosen next to it. Prices and closes are
 converted with Yahoo Finance's daily exchange rates (e.g. `USDCHF=X`), and the messages show both. The prices
 are checked on weekdays from 09:00 to 17:30 (Zurich time) by the monitor, a background process of its own that keeps
-the computer awake meanwhile (it cannot wake it); its messages are in `data/alert_monitor.log`.
+the computer awake from 08:50 to 17:30; its messages are in `data/alert_monitor.log`. Its scheduled task wakes the
+computer from sleep at 08:50 on weekdays (not when shut down; the power plan must allow wake timers, Windows' default
+on mains power).
 
 ```
 python tasks.py install-alert-monitor   # start the monitor at every Windows logon (scheduled task), and now

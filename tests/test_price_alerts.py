@@ -218,6 +218,11 @@ def test_the_logon_task_script():
     assert 'tasks.py monitor-alerts' in script and 'pythonw.exe' in script
     assert '-AtLogOn' in script and '-RunLevel Limited' in script and '[TimeSpan]::Zero' in script
     assert '-AllowStartIfOnBatteries' in script and '-MultipleInstances IgnoreNew' in script
+    # it wakes the computer on weekdays only, before the opening (the PC's time: Zurich's in the tests)
+    assert '-WakeToRun' in script and '-Trigger @($logon, $wake)' in script
+    assert '-Weekly -DaysOfWeek Monday,Tuesday,Wednesday,Thursday,Friday -At 08:50' in script
+    assert 'Saturday' not in script and 'Sunday' not in script
+    assert script.index('Stop-ScheduledTask') < script.index('Register-ScheduledTask')  # restarted with the new code
     assert quoted("C:\\it's") == "'C:\\it''s'"
 
 
@@ -657,3 +662,26 @@ def test_add_without_a_pick_asks_for_one(temp_db):
 
     text = json.dumps(click(app.server.test_client(), 'alerts-add'))
     assert 'Search for an instrument first' in text and sql.query_watchlist() == []
+
+
+def test_the_computer_is_kept_awake_from_before_the_opening_but_checked_from_the_opening(temp_db):
+    from portfolio_manager.alerts.monitor import WAKE_BEFORE, awake_hours
+
+    store_closes('X', closes({'2026-03-16': 90.0}))
+    sql.add_to_watchlist('X', 'USD')
+    sql.save_alert_monitor_on(True)
+    fakes = Fakes(at('2026-06-15', 8) + timedelta(minutes=55))  # a Monday, 08:55: woken by the task at 08:50
+    monitor = fakes.monitor()
+    fakes.prices = {'X': (89.5, pd.Timestamp('2026-06-15 08:55', tz=MARKET_TIME_ZONE))}
+    monitor.step()
+    assert fakes.awake == [True] and monitor.status.last_poll is None and fakes.sent == []  # awake, no check yet
+    fakes.now = at('2026-06-15', 9)
+    monitor.step()
+    assert monitor.status.last_poll == fakes.now and len(fakes.sent) == 1
+    assert WAKE_BEFORE == timedelta(minutes=10)
+    assert not awake_hours(datetime(2026, 6, 15, 8, 49)) and awake_hours(datetime(2026, 6, 15, 8, 50))
+    assert not awake_hours(datetime(2026, 6, 13, 10))  # a Saturday
+    sql.save_alert_monitor_on(False)
+    fakes.now = at('2026-06-16', 8) + timedelta(minutes=55)
+    monitor.step()  # switched off: the computer may sleep again after the wake
+    assert fakes.awake == [True, False]

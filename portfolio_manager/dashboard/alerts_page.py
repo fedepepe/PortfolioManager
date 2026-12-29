@@ -18,9 +18,11 @@ from portfolio_manager.alerts.monitor import (
     POLL_EVERY,
     SWITCH_CHECK,
     alert_message,
+    awake_hours,
     market_open,
     monitor_running,
     next_opening,
+    wake_time,
 )
 from portfolio_manager.alerts.rules import WINDOW_MONTHS
 from portfolio_manager.alerts.telegram import TELEGRAM_FILE, TelegramError, send_message, telegram_configured
@@ -81,7 +83,9 @@ def status_text() -> list:
                 className='text-danger',
             )
         ]
-    if market_open(now):
+    if not market_open(now) and awake_hours(now):
+        lines = [f'Markets open at {MARKET_OPEN:%H:%M}: the computer is kept awake from {wake_time():%H:%M}.']
+    elif market_open(now):
         if status['keeping_awake']:
             awake = 'the computer is kept awake'
         else:
@@ -89,7 +93,10 @@ def status_text() -> list:
         lines = [f'Markets open: prices checked every {minutes(POLL_EVERY)}, {awake}.']
     else:
         opening = f'{next_opening(now):%a %d %b at %H:%M}'
-        lines = [f'Markets closed: checks resume on {opening}; the computer may go into sleep mode.']
+        lines = [
+            f'Markets closed: checks resume on {opening}; the computer may go into sleep mode (it is woken at '
+            f'{wake_time():%H:%M} on weekdays, from sleep only).'
+        ]
     if status['last_poll'] is not None:
         lines.append(f'Last check {status["last_poll"]:%a %d %b %H:%M}: {status["prices"]} prices of today.')
     if status['stale']:

@@ -119,6 +119,7 @@ def update_data(account: Account) -> Account:
 
 def backtest_portfolio_account(account: Account) -> PortfolioBacktestData:
     """Backtest of the account from its saved records (its broker's ledger), saved to its file."""
+    report_step('Reading the stored records…')  # the ledger (bringing its Yahoo prices up to date is a step of its own)
     ledger = broker_adapter(account).ledger(account)
     report_step('Backtesting the portfolio…')
     backtest_data = backtest_ledger(account, ledger)

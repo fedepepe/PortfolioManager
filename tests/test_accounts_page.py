@@ -297,6 +297,23 @@ def test_the_steps_of_an_update_are_shown_while_it_runs(client, monkeypatch):
         portfolio_page.show_update_step(3, shown)
 
 
+def test_the_stored_records_are_read_under_their_own_step(monkeypatch):
+    # not under the step before (e.g. the last download)
+    from portfolio_manager.utils.progress import current_step, tracking_steps
+
+    seen = []
+
+    class Adapter:
+        def ledger(self, account):
+            seen.append(current_step())
+            raise LookupError('stop here')
+
+    monkeypatch.setattr(workflows, 'broker_adapter', lambda account: Adapter())
+    with tracking_steps('Portfolio CHF'), pytest.raises(LookupError):
+        workflows.backtest_portfolio_account(account=None)
+    assert seen == ['Reading the stored records…']
+
+
 def test_the_duration_of_each_step_of_an_update_is_logged(monkeypatch, caplog):
     import logging
 

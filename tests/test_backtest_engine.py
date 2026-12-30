@@ -56,6 +56,26 @@ def test_nan_target_weights_keep_units_in_minimal_rebalance(prices):
     assert units.iloc[-1].equals(units.loc[: idx[1]].iloc[-1])
 
 
+def test_an_instrument_without_prices_yet_leaves_the_others_traded(prices_late_asset):
+    # A3 has no price before July 2021: the others are bought from the first day, the cash and NAV stay numbers
+    data = backtest_portfolio(name='late', prices_df=prices_late_asset, target_exp=[0.25] * 4, freq_rebalancing='M')
+    first_day = data.units.iloc[0]
+    assert (first_day.drop(['A3', 'Cash']) > 0).all() and first_day['A3'] == 0
+    assert data.nav.notna().all() and data.units['Cash'].notna().all()
+    assert data.units['A3'].iloc[-1] > 0  # bought once it trades
+
+
+def test_target_weights_apply_to_their_instruments_in_any_column_order(prices):
+    weights = pd.DataFrame([[0.4, 0.3, 0.2, 0.1]], index=prices.index[:1], columns=prices.columns)
+    in_order = backtest_portfolio(name='a', prices_df=prices.iloc[:5], target_exp=weights)
+    reversed_columns = backtest_portfolio(
+        name='b', prices_df=prices.iloc[:5], target_exp=weights[weights.columns[::-1]]
+    )
+    pd.testing.assert_frame_equal(in_order.units, reversed_columns.units)
+    held = in_order.effective_weights.iloc[0].drop('Cash')
+    assert held.sort_values().index.to_list() == list(prices.columns[::-1])  # the largest weight to the first
+
+
 def test_account_replays_trades_dividends_and_deposits(prices):
     from portfolio_manager.config.accounts import Account, Brokers
 

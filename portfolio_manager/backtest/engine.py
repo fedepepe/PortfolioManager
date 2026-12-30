@@ -110,9 +110,11 @@ def backtest_portfolio(
     if account is not None:
         name, curr_base = account.name, account.currency
 
-    # align target dates to the price index (e.g. month-ends falling on weekends or holidays)
+    tickers = prices_df.columns.to_list()
+    # align target dates to the price index (e.g. month-ends falling on weekends or holidays), and target weights to
+    # its columns: the days are computed on NumPy rows, in the order of the columns
     if isinstance(target_exp, pd.DataFrame):
-        target_exp = align_df_to_index(target_exp, prices_df.index)
+        target_exp = align_df_to_index(target_exp, prices_df.index).reindex(columns=tickers)
     if target_units is not None:
         target_units = align_df_to_index(target_units, prices_df.index)
 
@@ -130,10 +132,10 @@ def backtest_portfolio(
     dividends_by_day, deposits_by_day, other_account_costs_by_day, interest_by_day, conversions_by_day = (
         _by_day(events) for events in (dividends_df, deposits_df, other_account_costs_df, interest_df, conversions_df)
     )
-    tickers = prices_df.columns.to_list()
+    prices = prices_df.to_numpy(dtype=float)  # a row a day: much faster to compute on than a Series
 
     for t, date in enumerate(prices_df.index):
-        current_prices = prices_df.iloc[t, :]
+        current_prices = prices[t]
         if foreign:
             portfolio.start_day({c: fx_rates_df.at[date, f'{c}/{curr_base}'] for c in foreign})
         rebalanced = _rebalance(
@@ -227,7 +229,7 @@ def _rebalancing_dates(index: pd.DatetimeIndex, freq_rebalancing: str | None) ->
 def _rebalance(
     portfolio: PortfolioGeneric,
     date: pd.Timestamp,
-    current_prices: pd.Series,
+    current_prices: np.ndarray,
     target_exp: pd.DataFrame | list | None,
     target_units: pd.DataFrame | None,
     trades_df: pd.DataFrame | None,
@@ -240,7 +242,7 @@ def _rebalance(
         if isinstance(target_exp, pd.DataFrame):
             if date not in target_exp.index:
                 return False
-            portfolio.rebalance(target_exp=target_exp.loc[date, :], current_prices=current_prices)
+            portfolio.rebalance(target_exp=target_exp.loc[date, :].to_numpy(dtype=float), current_prices=current_prices)
         elif isinstance(target_exp, list):
             if not (is_first_day or date in rebalancing_dates):
                 return False

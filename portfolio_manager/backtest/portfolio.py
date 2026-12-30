@@ -120,7 +120,7 @@ class Portfolio(PortfolioGeneric):
         self.current_units = current_units
         self.txn_values = txn_values
         self.txn_costs = -self.compute_txn_costs(txn_values)
-        self.add_cash(self.txn_values.sum() + self.txn_costs.sum())
+        self.add_cash(np.nansum(self.txn_values) + np.nansum(self.txn_costs))  # an instrument without a price: none
         self.previous_units = self.current_units.copy()
 
     def compute_txn_costs(self, txn_values: np.ndarray | pd.Series) -> np.ndarray | pd.Series:
@@ -153,11 +153,13 @@ class Portfolio(PortfolioGeneric):
             if rebalance_type == PortfolioRebalanceType.MINIMAL:
                 bool_trade = np.abs(self.get_effective_weights(current_prices) - target_exp) > self.max_target_dev
             elif rebalance_type == PortfolioRebalanceType.FULL:
-                bool_trade = pd.Series(True, index=current_prices.index)
+                bool_trade = np.ones(len(current_prices), dtype=bool)
             else:
                 raise AttributeError
             nav_available = (
-                self.get_nav(current_prices) * (1.0 - self.min_cash_ratio) - self.min_cash_amount + self.txn_costs.sum()
+                self.get_nav(current_prices) * (1.0 - self.min_cash_ratio)
+                - self.min_cash_amount
+                + np.nansum(self.txn_costs)
             )
             current_units = (nav_available * target_exp) / current_prices
             current_units[~bool_trade] = self.previous_units[~bool_trade]

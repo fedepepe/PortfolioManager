@@ -123,7 +123,7 @@ def fetch_tx_history(account: Account, degiro_conn: API | None = None, since: da
         return pd.DataFrame()
     tx_history_df = field_list_to_df(data=transactions_history.data)
     _store_records(DegiroTransaction, account, tx_history_df, from_date)
-    fu.save_df_to_excel(df=load_tx_history(account), file_name=tx_history_file_name(account), folder_name=DATA_DIR)
+    fu.save_stored_to_excel(lambda: load_tx_history(account), tx_history_file_name(account), DATA_DIR)
     return tx_history_df
 
 
@@ -151,9 +151,7 @@ def fetch_account_movements(
         return pd.DataFrame()
     account_movements_df = field_list_to_df(data=account_overview.cash_movements)
     _store_records(DegiroCashMovement, account, account_movements_df, from_date)
-    fu.save_df_to_excel(
-        df=load_account_movements(account), file_name=movements_file_name(account), folder_name=DATA_DIR
-    )
+    fu.save_stored_to_excel(lambda: load_account_movements(account), movements_file_name(account), DATA_DIR)
     return account_movements_df
 
 

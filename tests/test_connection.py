@@ -191,7 +191,7 @@ def test_an_update_downloads_only_the_pairs_its_last_update_read(temp_db, monkey
     sql.upsert_currency_pairs({'EUR/CHF': 1, 'USD/CHF': 2, 'GBP/JPY': 3})
     downloaded = []
     monkeypatch.setattr(charts, 'fetch_charts', lambda degiro_conn, product_ids, since: downloaded.append(product_ids))
-    monkeypatch.setattr(charts, 'save_df_to_excel', lambda **kw: None)
+    monkeypatch.setattr(charts, 'save_stored_to_excel', lambda read, file_name, folder_name: None)
     account = Account('Portfolio CHF', Brokers.DEGIRO, 'config.json', 'CHF')
     week_ago = date.today() - timedelta(days=7)
     charts.fetch_fx_charts(account, since=week_ago)  # no record yet: every pair

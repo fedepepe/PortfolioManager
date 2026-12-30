@@ -115,7 +115,7 @@ def test_the_records_since_a_day_are_added_to_the_stored_ones(temp_db, monkeypat
             self.asked.append(overview_request.from_date)
             return Overview(self.movements)
 
-    monkeypatch.setattr(transactions.fu, 'save_df_to_excel', lambda **kwargs: None)
+    monkeypatch.setattr(transactions.fu, 'save_stored_to_excel', lambda read, file_name, folder_name: None)
     since = date.today() - timedelta(days=8)
     conn = Conn([[('date', pd.Timestamp(date.today()).isoformat()), ('id', 2), ('change', 5.0)]])
     transactions.fetch_account_movements(account, degiro_conn=conn, since=since)

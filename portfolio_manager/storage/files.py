@@ -88,6 +88,16 @@ def remove_file(file_path: str):
     os.remove(file_path)
 
 
+def save_stored_to_excel(read: Callable[[], PD_DATA_TYPES], file_name: str, folder_name: str):
+    """Save a copy of stored records, read by read (e.g. from the database): within excel_copies_later, both the read
+    and the write are done later, in the background, so the read neither slows the caller nor competes with the
+    copies being written (a database read in a thread slows down while another thread writes an Excel file).
+    """
+    if _kept_for_later(lambda: save_df_to_excel(read(), file_name, folder_name)):
+        return
+    save_df_to_excel(read(), file_name, folder_name)
+
+
 def save_df_to_excel(df: PD_DATA_TYPES, file_name: str, folder_name: str = None, append: bool = False):
     """Save a frame; with append, merge it into the saved one (new rows win)."""
     if _kept_for_later(lambda: save_df_to_excel(df, file_name, folder_name, append)):

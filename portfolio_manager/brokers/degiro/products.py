@@ -8,7 +8,7 @@ from portfolio_manager.brokers.degiro.definitions import ProductTypes
 from portfolio_manager.brokers.degiro.models import get_products_info
 from portfolio_manager.config.accounts import Account
 from portfolio_manager.config.settings import DATA_DIR
-from portfolio_manager.storage.files import save_df_to_excel
+from portfolio_manager.storage.files import save_stored_to_excel
 from portfolio_manager.storage.models import Product
 from portfolio_manager.storage.queries import (
     insert_product,
@@ -61,7 +61,7 @@ def fetch_portfolio_products_info(account: Account, degiro_conn: API | None = No
     """Download the information of the products traded in an account into the database, with an Excel copy."""
     product_df = fetch_product_info(degiro_conn=degiro_conn, product_ids=query_account_product_ids(account.name))
     upsert_products(product_df)
-    save_df_to_excel(df=load_portfolio_products(account), file_name=products_file_name(account), folder_name=DATA_DIR)
+    save_stored_to_excel(lambda: load_portfolio_products(account), products_file_name(account), DATA_DIR)
 
 
 def load_portfolio_products(account: Account) -> pd.DataFrame:

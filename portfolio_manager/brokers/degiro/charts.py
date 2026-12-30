@@ -17,7 +17,7 @@ from portfolio_manager.brokers.degiro.connection import get_degiro_connection
 from portfolio_manager.brokers.degiro.products import fetch_product_info
 from portfolio_manager.config.accounts import Account
 from portfolio_manager.config.settings import DATA_DIR, FX_RATES_CHART_FILE_NAME, PRODUCTS_CHART_FILE_NAME
-from portfolio_manager.storage.files import save_df_to_excel
+from portfolio_manager.storage.files import save_stored_to_excel
 from portfolio_manager.storage.queries import (
     insert_degiro_hist,
     query_account_product_ids,
@@ -194,10 +194,8 @@ def fetch_portfolio_charts(account: Account, degiro_conn: API | None = None, sin
 
 
 def _save_charts_copy(account: Account, chart_name: str):
-    save_df_to_excel(
-        df=load_portfolio_charts(account, chart_name=chart_name),
-        file_name=charts_file_name(account, chart_name),
-        folder_name=DATA_DIR,
+    save_stored_to_excel(
+        lambda: load_portfolio_charts(account, chart_name=chart_name), charts_file_name(account, chart_name), DATA_DIR
     )
 
 

@@ -1,4 +1,5 @@
 import os
+import threading
 
 import pandas as pd
 
@@ -67,6 +68,23 @@ def test_the_page_is_not_redrawn_when_the_excel_copy_of_saved_tables_is_written(
     version = data_service._version(results)
     os.utime(tmp_path / 'Portfolio_CHF.xlsx', (2e9, 2e9))  # its Excel copy written later
     assert data_service._version(results) == version
+
+
+def test_the_stored_records_of_a_copy_are_read_in_the_background_with_its_writing(tmp_path):
+    folder, reads = str(tmp_path), []
+
+    def read():
+        reads.append(threading.current_thread().name)
+        return pd.DataFrame({'a': [len(reads)]})
+
+    with files.excel_copies_later('Portfolio CHF'):
+        files.save_stored_to_excel(read, 'stored', folder)
+        assert reads == []  # not read by the update
+    _wait_for_excel_copies()
+    assert reads[0].startswith('excel-copies')  # read by the thread writing the copies
+    assert files.load_df_from_excel('stored', folder_name=folder)['a'].tolist() == [1]
+    files.save_stored_to_excel(read, 'stored', folder)  # outside an update: read and written at once
+    assert reads[1] == threading.current_thread().name
 
 
 def _wait_for_excel_copies():

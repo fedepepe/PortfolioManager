@@ -196,12 +196,25 @@ def _fetch_histories(user_token: int, requests: list[tuple[int, Interval]]) -> I
         yield from pool.map(fetch, requests)
 
 
-def fetch_portfolio_charts(account: Account, degiro_conn: API | None = None, since: date | None = None):
-    """Download the price charts of the products of an account into the database, with an Excel copy; with since,
-    only the recent part of the stored ones (see fetch_charts).
+def fetch_account_charts(account: Account, degiro_conn: API | None = None, since: date | None = None):
+    """Download the price charts of the products of an account and the exchange rate charts into the database, in
+    one batch (the first request on each download connection takes about 0.25 s: the few rates use those of the
+    prices), with their Excel copies. With since (an update), only the recent part of the stored ones (see
+    fetch_charts) and, of the exchange rates, only the pairs the last update of the account read (see
+    recording_fx_pairs): the weekly full download (without since) downloads them all, as the first update of an account.
     """
-    fetch_charts(degiro_conn=degiro_conn, product_ids=query_account_product_ids(account.name), since=since)
+    product_ids = sorted(set(query_account_product_ids(account.name)) | set(_fx_chart_ids(account, since)))
+    if product_ids:
+        fetch_charts(degiro_conn=degiro_conn, product_ids=product_ids, since=since)
     _save_charts_copy(account, PRODUCTS_CHART_FILE_NAME)
+    _save_charts_copy(account, FX_RATES_CHART_FILE_NAME)
+
+
+def _fx_chart_ids(account: Account, since: date | None) -> list[int]:
+    # the currency pairs to download (see fetch_account_charts)
+    pairs = query_currency_pairs()
+    read = query_fx_pairs_read(account.name) if since is not None else None
+    return sorted(pairs.values()) if read is None else sorted(pairs[pair] for pair in read if pair in pairs)
 
 
 def _save_charts_copy(account: Account, chart_name: str):
@@ -217,19 +230,6 @@ def load_portfolio_charts(account: Account, chart_name: str = PRODUCTS_CHART_FIL
     return chart_df
 
 
-def fetch_fx_charts(account: Account, degiro_conn: API | None = None, since: date | None = None):
-    """Download the exchange rate charts into the database, with an Excel copy (see fetch_portfolio_charts). With
-    since (an update), only the pairs the last update of the account read (see recording_fx_pairs): the weekly full
-    download (without since) downloads them all, as the first update of an account.
-    """
-    pairs = query_currency_pairs()
-    read = query_fx_pairs_read(account.name) if since is not None else None
-    product_ids = sorted(pairs.values()) if read is None else sorted(pairs[pair] for pair in read if pair in pairs)
-    if product_ids:
-        fetch_charts(degiro_conn=degiro_conn, product_ids=product_ids, since=since)
-    _save_charts_copy(account, FX_RATES_CHART_FILE_NAME)
-
-
 _recording = threading.local()  # the currency pairs read in the update running in this thread (recording_fx_pairs)
 
 
@@ -237,7 +237,7 @@ _recording = threading.local()  # the currency pairs read in the update running 
 def recording_fx_pairs(account: Account) -> Iterator[None]:
     """Within it (an update of the account, in this thread), the currency pairs its exchange rates are computed from
     are recorded (see load_fx_rates); once it succeeded, they are saved as the pairs its next update downloads (see
-    fetch_fx_charts). A failed update keeps the saved ones.
+    fetch_account_charts). A failed update keeps the saved ones.
     """
     read: set[str] = set()
     _recording.read = read

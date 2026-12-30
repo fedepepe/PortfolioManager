@@ -4,7 +4,7 @@ from datetime import date, datetime, timedelta
 
 import pandas as pd
 
-from portfolio_manager.brokers.degiro.charts import fetch_fx_charts, fetch_portfolio_charts
+from portfolio_manager.brokers.degiro.charts import fetch_account_charts
 from portfolio_manager.brokers.degiro.connection import connect_account, get_degiro_connection
 from portfolio_manager.brokers.degiro.ledger import degiro_ledger
 from portfolio_manager.brokers.degiro.products import fetch_portfolio_products_info, load_portfolio_products
@@ -52,10 +52,8 @@ class DegiroAdapter:
         fetch_portfolio_products_info(account=account, degiro_conn=conn)
         report_step('Downloading cash movements…')
         fetch_account_movements(account=account, degiro_conn=conn, since=since)
-        report_step('Downloading Degiro prices…')
-        fetch_portfolio_charts(account=account, degiro_conn=conn, since=since)
-        report_step('Downloading exchange rates…')
-        fetch_fx_charts(account=account, degiro_conn=conn, since=since)
+        report_step('Downloading Degiro prices and exchange rates…')
+        fetch_account_charts(account=account, degiro_conn=conn, since=since)
         save_degiro_download(account.name, at=started, full=since is None)
         return account
 

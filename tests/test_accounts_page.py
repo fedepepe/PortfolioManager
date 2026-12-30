@@ -270,7 +270,7 @@ def test_the_steps_of_an_update_are_shown_while_it_runs(client, monkeypatch):
     # the steps of a Degiro download, in order
     seen = []
     downloads = ['get_degiro_connection', 'fetch_tx_history', 'fetch_portfolio_products_info']
-    downloads += ['fetch_account_movements', 'fetch_portfolio_charts', 'fetch_fx_charts']
+    downloads += ['fetch_account_movements', 'fetch_account_charts']
     for name in downloads:
         monkeypatch.setattr(degiro, name, lambda *args, **kwargs: seen.append(current_step()))
     monkeypatch.setattr(degiro, 'connect_account', lambda account, conn: account)
@@ -282,8 +282,7 @@ def test_the_steps_of_an_update_are_shown_while_it_runs(client, monkeypatch):
         'Downloading transactions…',
         'Downloading product details…',
         'Downloading cash movements…',
-        'Downloading Degiro prices…',
-        'Downloading exchange rates…',
+        'Downloading Degiro prices and exchange rates…',
     ]
     assert current_step() is None  # none after the update
     # next to Update, with a spinner, only when it changed

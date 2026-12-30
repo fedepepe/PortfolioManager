@@ -188,16 +188,18 @@ def test_an_update_records_the_currency_pairs_its_rates_are_computed_from(temp_d
 
 
 def test_an_update_downloads_only_the_pairs_its_last_update_read(temp_db, monkeypatch):
+    # with the prices of the account's products (10, 11), in one batch
     sql.upsert_currency_pairs({'EUR/CHF': 1, 'USD/CHF': 2, 'GBP/JPY': 3})
     downloaded = []
     monkeypatch.setattr(charts, 'fetch_charts', lambda degiro_conn, product_ids, since: downloaded.append(product_ids))
+    monkeypatch.setattr(charts, 'query_account_product_ids', lambda account_name: [11, 10])
     monkeypatch.setattr(charts, 'save_stored_to_excel', lambda read, file_name, folder_name: None)
     account = Account('Portfolio CHF', Brokers.DEGIRO, 'config.json', 'CHF')
     week_ago = date.today() - timedelta(days=7)
-    charts.fetch_fx_charts(account, since=week_ago)  # no record yet: every pair
+    charts.fetch_account_charts(account, since=week_ago)  # no record yet: every pair
     sql.save_fx_pairs_read('Portfolio CHF', ['USD/CHF', 'EUR/CHF'])
-    charts.fetch_fx_charts(account, since=week_ago)
-    charts.fetch_fx_charts(account)  # the full download: every pair
+    charts.fetch_account_charts(account, since=week_ago)
+    charts.fetch_account_charts(account)  # the full download: every pair
     sql.save_fx_pairs_read('Portfolio CHF', [])
-    charts.fetch_fx_charts(account, since=week_ago)  # nothing to download
-    assert downloaded == [[1, 2, 3], [1, 2], [1, 2, 3]]
+    charts.fetch_account_charts(account, since=week_ago)  # the prices only
+    assert downloaded == [[1, 2, 3, 10, 11], [1, 2, 10, 11], [1, 2, 3, 10, 11], [10, 11]]

@@ -24,7 +24,7 @@ def downloads(temp_db, monkeypatch):
     monkeypatch.setattr(adapter, 'get_degiro_connection', lambda account: object())
     monkeypatch.setattr(adapter, 'connect_account', lambda account, conn: account)
     monkeypatch.setattr(adapter, 'fetch_portfolio_products_info', lambda account, degiro_conn: None)
-    for name in ('fetch_tx_history', 'fetch_account_movements', 'fetch_portfolio_charts', 'fetch_fx_charts'):
+    for name in ('fetch_tx_history', 'fetch_account_movements', 'fetch_account_charts'):
         monkeypatch.setattr(
             adapter, name, lambda account, degiro_conn, since, name=name: asked.__setitem__(name, since)
         )
@@ -55,7 +55,7 @@ def test_a_failed_download_is_not_saved(downloads, monkeypatch):
     def failing(account, degiro_conn, since):
         raise ConnectionError('Degiro unavailable')
 
-    monkeypatch.setattr(adapter, 'fetch_fx_charts', failing)
+    monkeypatch.setattr(adapter, 'fetch_account_charts', failing)
     with pytest.raises(ConnectionError):
         adapter.DegiroAdapter().update(account)
     assert sql.query_degiro_download('Portfolio CHF') is None  # the next update downloads the ten years

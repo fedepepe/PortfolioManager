@@ -29,9 +29,9 @@ LAYOUT_TEMPLATE = 'plotly_dark'
 SERIES_COLORS = list(pio.templates[LAYOUT_TEMPLATE].layout.colorway)
 
 
-def loading_wrapper(children) -> dcc.Loading:
-    """Show a spinner while the children are loading."""
-    return dcc.Loading(type='default', children=children)
+def loading_wrapper(children, delay_show: int = 0) -> dcc.Loading:
+    """Show a spinner while the children are loading (from delay_show milliseconds: none for quick refreshes)."""
+    return dcc.Loading(type='default', children=children, delay_show=delay_show)
 
 
 def card_wrapper(children) -> dbc.Card:

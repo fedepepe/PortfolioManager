@@ -55,6 +55,7 @@ logger = logging.getLogger(__name__)
 NO_DATA_HINT = "press Update (downloads the broker's data, a few minutes)"
 UPDATE_COLOR = 'primary'  # Update button: nothing new to download
 UPDATE_AVAILABLE_COLOR = 'warning'  # Update button: the prices of a later trading day are final
+UPDATE_STATUS_REFRESH = 60_000  # milliseconds between two refreshes of Update and of the time of the last update
 # legend of the pie charts on their right: the pie keeps its size whatever the length of the legend
 PIE_LEGEND = dict(orientation='v', x=1.02, xanchor='left', y=0.5, yanchor='middle')
 
@@ -95,7 +96,13 @@ def build_content_portfolio(account: Account):
                             [dbc.Button('Update', id='button-update', className='me-2', n_clicks=0)],
                             style={'width': '10%'},
                         ),
-                        dbc.Col([loading_wrapper(html.Div(id='update-status'))], style={'width': '10%'}),
+                        dbc.Col(
+                            [
+                                loading_wrapper(html.Div(id='update-status'), delay_show=500),
+                                dcc.Interval(id='update-status-refresh', interval=UPDATE_STATUS_REFRESH),
+                            ],
+                            style={'width': '10%'},
+                        ),
                         dbc.Col([], style={'width': '10%'}),
                     ],
                     align='center',
@@ -383,10 +390,42 @@ def render_portfolio(account_name: str, data_version) -> tuple:
         get_fig_breakdown(pf_data.geography_df, 'Geography allocation', GEOGRAPHY_FOOTNOTE),
         get_fig_breakdown(pf_data.asset_classes_df, 'Asset class allocation'),
     )
-    hint = available_update(account)
-    color = UPDATE_AVAILABLE_COLOR if hint else UPDATE_COLOR
     figs = (with_ui_revision(fig, account_name) for fig in figs)
-    return *figs, get_table_perf(pf_data), None, {}, False, color, hint or 'Up to date', last_update_text(account)
+    return *figs, get_table_perf(pf_data), None, {}, False, *update_status(account)
+
+
+def update_status(account: Account) -> tuple[str, str, str]:
+    """The color and the tooltip of Update (orange when the prices of a trading day became final after the last
+    update), and when the account was last updated.
+    """
+    hint = available_update(account)
+    return UPDATE_AVAILABLE_COLOR if hint else UPDATE_COLOR, hint or 'Up to date', last_update_text(account)
+
+
+# refresh Update and the time of the last update while the page stays open: "today" becomes the day of the update
+# after midnight, and Update turns orange when the prices of a new trading day become final
+@callback(
+    Output('button-update', 'color', allow_duplicate=True),
+    Output('button-update', 'title', allow_duplicate=True),
+    Output('update-status', 'children', allow_duplicate=True),
+    Input('update-status-refresh', 'n_intervals'),
+    State('dropdown-portfolio', 'value'),
+    State('button-update', 'color'),
+    State('button-update', 'title'),
+    State('update-status', 'children'),
+    prevent_initial_call=True,
+)
+def refresh_update_status(_, account_name: str, color: str, title: str, label) -> tuple[str, str, str]:
+    """Refresh Update and the time of the last update (see update_status), only when they changed; not without
+    saved data, nor while a failed update is shown.
+    """
+    account = get_account(account_name)
+    if account is None or missing_data(account, NO_DATA_HINT) is not None or not isinstance(label, str):
+        raise PreventUpdate
+    status = update_status(account)
+    if status == (color, title, label):
+        raise PreventUpdate
+    return status
 
 
 # update the data of the selected account; the new data version triggers the redraw of the figures

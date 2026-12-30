@@ -212,3 +212,39 @@ def test_connecting_shows_its_progress_in_the_browser(client):
     deps = client.get('/_dash-dependencies').get_json()
     # the callback showing the progress at the click runs in the browser, before the connection
     assert any('connect-progress' in d['output'] and 'button-connect' in d['output'] for d in deps)
+
+
+def test_the_time_of_the_last_update_follows_the_day_while_the_page_stays_open(client, monkeypatch):
+    import datetime as dt
+
+    from dash.exceptions import PreventUpdate
+
+    import portfolio_manager.dashboard.data_service as service
+    import portfolio_manager.market_data.freshness as freshness
+
+    add_account('Portfolio CHF', Brokers.DEGIRO, currency='CHF')
+    updated = dt.datetime(2026, 12, 29, 18, 10)
+    monkeypatch.setattr(service, 'tables_version', lambda folder: updated.timestamp())
+    monkeypatch.setattr(portfolio_page, 'missing_data', lambda account, hint: None)  # saved data
+    clock = {'now': dt.datetime(2026, 12, 29, 23, 59)}
+
+    class Clock(dt.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return clock['now']
+
+    monkeypatch.setattr(service, 'datetime', Clock)
+    monkeypatch.setattr(freshness, 'datetime', Clock)  # when the prices of a day are final
+    color, title, label = portfolio_page.update_status(get_account('Portfolio CHF'))
+    assert label == 'Updated today at 18:10' and color == portfolio_page.UPDATE_COLOR
+    with pytest.raises(PreventUpdate):  # nothing changed: nothing redrawn
+        portfolio_page.refresh_update_status(1, 'Portfolio CHF', color, title, label)
+    clock['now'] = dt.datetime(2026, 12, 30, 0, 1)  # after midnight
+    refreshed = portfolio_page.refresh_update_status(2, 'Portfolio CHF', color, title, label)
+    assert refreshed[2] == 'Updated on Tue 29 Dec at 18:10'
+    clock['now'] = dt.datetime(2026, 12, 30, 8, 1)  # the prices of 29 Dec are final: Update turns orange
+    refreshed = portfolio_page.refresh_update_status(3, 'Portfolio CHF', *refreshed)
+    assert refreshed[0] == portfolio_page.UPDATE_AVAILABLE_COLOR and 'Tue 29 Dec' in refreshed[1]
+    failed = {'type': 'Span', 'props': {'children': 'Not updated: no connection'}}
+    with pytest.raises(PreventUpdate):  # a failed update stays shown
+        portfolio_page.refresh_update_status(4, 'Portfolio CHF', color, title, failed)

@@ -19,7 +19,7 @@ from portfolio_manager.analytics.instruments import (
 from portfolio_manager.brokers.degiro.products import load_portfolio_products
 from portfolio_manager.config.account_settings import Benchmark
 from portfolio_manager.config.accounts import Account
-from portfolio_manager.market_data.history import ListingSearches, refresh_history, search_listing, store_listing
+from portfolio_manager.market_data.history import ListingSearches, refresh_histories, search_listing, store_listing
 from portfolio_manager.market_data.yahoo import is_yahoo_reachable
 from portfolio_manager.storage.queries import (
     query_degiro_yahoo_map,
@@ -36,17 +36,13 @@ class AdjPrices(NamedTuple):
     summary: str  # where the prices come from, for logs and the dashboard
 
 
-def _listing(ticker: str, store: bool = False) -> tuple[str, str]:
-    # online: the history of a listing brought up to date (stored with its information if new); (ticker, what was
-    # done: new, updated, replaced, not found, failed): the stored history is used when a download fails
+def _store_new_listing(ticker: str):
+    # a listing found for a product stored with its information and history (a failed download is logged: its
+    # history is downloaded at the next update)
     try:
-        if store:
-            store_listing(ticker)
-            return ticker, 'new'
-        return ticker, refresh_history(ticker)
-    except Exception as e:  # any download problem: the stored history is used
+        store_listing(ticker)
+    except Exception as e:
         logger.warning('Yahoo Finance download failed for %s: %s', ticker, e)
-        return ticker, 'failed'
 
 
 def get_portfolio_adj_prices(account: Account) -> AdjPrices:
@@ -70,11 +66,10 @@ def get_portfolio_adj_prices(account: Account) -> AdjPrices:
                 save_listing(product.id, listing)
             results.append(listing.status)
             if listing.ticker is not None:
-                ticker = _listing(listing.ticker, store=True)[0]
-                ticker_by_product[product.id] = ticker
-                stored.add(ticker)
-        for ticker in sorted(set(ticker_by_product.values()) - stored):
-            results.append(_listing(ticker)[1])
+                _store_new_listing(listing.ticker)
+                ticker_by_product[product.id] = listing.ticker
+                stored.add(listing.ticker)
+        results += refresh_histories(sorted(set(ticker_by_product.values()) - stored)).values()
 
     base_df = stored_adjusted_prices(account, sorted(set(ticker_by_product.values())))
     prices = pd.DataFrame({p: base_df[t] for p, t in ticker_by_product.items() if t in base_df.columns})
@@ -100,7 +95,7 @@ def get_benchmark_adj_prices(account: Account, benchmark: Benchmark) -> pd.DataF
     instruments (an instrument without a listing is an empty column). The listing found for an instrument is kept.
     """
     online = is_yahoo_reachable()
-    tickers, found = {}, {}
+    tickers, found, to_refresh = {}, {}, []
     for component in benchmark.components:
         ticker = component.ticker
         if online and ticker is None:
@@ -111,9 +106,10 @@ def get_benchmark_adj_prices(account: Account, benchmark: Benchmark) -> pd.DataF
             if ticker is not None:
                 found[component.label] = ticker
         elif online:
-            _listing(ticker)
+            to_refresh.append(ticker)
         if ticker is not None:
             tickers[component.label] = ticker
+    refresh_histories(list(dict.fromkeys(to_refresh)))
     if found:
         save_benchmark_tickers(account.name, found)
     base_df = stored_adjusted_prices(account, sorted(set(tickers.values())))

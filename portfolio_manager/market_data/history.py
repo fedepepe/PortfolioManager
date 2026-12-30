@@ -8,6 +8,7 @@ capital gains), as Yahoo computes it; the prices are already adjusted for splits
 
 import logging
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 from difflib import SequenceMatcher
 from typing import NamedTuple
@@ -34,6 +35,7 @@ from portfolio_manager.storage.queries import (
 logger = logging.getLogger(__name__)
 
 HISTORY_PERIOD = '10y'  # history downloaded for a new listing
+HISTORY_DOWNLOADS = 8  # listings downloaded at the same time by refresh_histories
 OVERLAP_DAYS = 10  # stored days downloaded again (checked, and completed when Yahoo publishes a day late)
 # Yahoo's daily bars miss some trading days (no row, or an empty close: e.g. 18 and 29 Dec 2026 for the European
 # listings) that its hourly bars have (kept this long): the price alerts check them (missing_days), never stored (the
@@ -186,15 +188,51 @@ def refresh_history(ticker: str, full: bool = False) -> str:
     """
     instrument_id = upsert_yahoo_instrument(ticker)
     last = query_yahoo_last_date(instrument_id)
-    if last is not None and not full:
-        start = last - timedelta(days=OVERLAP_DAYS)
-        new = download_history(ticker, start=start)
+    start = None if full else _history_start(last)
+    return _save_history(ticker, instrument_id, last, start, download_history(ticker, start=start))
+
+
+def refresh_histories(tickers: list[str]) -> dict[str, str]:
+    """Bring the stored histories of listings up to date (see refresh_history), downloaded HISTORY_DOWNLOADS at a time
+    and stored one at a time (in this thread). Returns what was done for each listing, 'failed' when its download
+    failed (logged; its stored history is kept).
+    """
+    done, stored = {}, {}
+    for ticker in tickers:
+        try:
+            instrument_id = upsert_yahoo_instrument(ticker)
+            last = query_yahoo_last_date(instrument_id)
+            stored[ticker] = (instrument_id, last, _history_start(last))
+        except Exception as e:
+            logger.warning('Yahoo Finance download failed for %s: %s', ticker, e)
+            done[ticker] = 'failed'
+    with ThreadPoolExecutor(max_workers=HISTORY_DOWNLOADS, thread_name_prefix='yahoo-history') as pool:
+        downloads = {
+            ticker: pool.submit(download_history, ticker, start=start) for ticker, (*_, start) in stored.items()
+        }
+        for ticker, download in downloads.items():
+            try:
+                done[ticker] = _save_history(ticker, *stored[ticker], download.result())
+            except Exception as e:  # any download problem: the stored history is used
+                logger.warning('Yahoo Finance download failed for %s: %s', ticker, e)
+                done[ticker] = 'failed'
+    return {ticker: done[ticker] for ticker in tickers}
+
+
+def _history_start(last: date | None) -> date | None:
+    # the first day to download after the last stored one (OVERLAP_DAYS before it); None: the whole history
+    return None if last is None else last - timedelta(days=OVERLAP_DAYS)
+
+
+def _save_history(ticker: str, instrument_id: int, last: date | None, start: date | None, new: pd.DataFrame) -> str:
+    # store a download from start (None: the whole history), see refresh_history
+    if start is not None:
         changed = changed_days(stored_history(ticker, start=start), new)
         if changed.empty:
             save_yahoo_prices(instrument_id, new)
             return 'updated'
         logger.info('%s: Yahoo Finance changed %d stored days: whole history downloaded again', ticker, len(changed))
-    new = download_history(ticker)
+        new = download_history(ticker)
     if new.empty:
         return 'not found'
     save_yahoo_prices(instrument_id, new, replace=True)

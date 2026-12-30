@@ -1,3 +1,4 @@
+import threading
 from collections import Counter
 from types import SimpleNamespace
 
@@ -858,3 +859,73 @@ def test_the_days_missing_from_the_daily_bars_are_found_in_the_hourly_ones_but_n
     sql.save_currency_fix('C.SW', 'CHF', 'USD', 0.0, 1)  # hourly bars in another currency than the daily ones
     assert history.missing_days('C.SW', stored, DAYS[0].date()).empty
     assert history.missing_days('EURCHF=X', stored, DAYS[0].date()).empty  # rates: traded around the clock
+
+
+def test_several_listings_are_downloaded_at_the_same_time_and_stored_in_order(yahoo, monkeypatch):
+    yahoo.histories['AAA.L'] = yahoo_frame([10.0, 11.0, 12.0])
+    yahoo.histories['BBB.L'] = yahoo_frame([20.0, 21.0])
+    history.refresh_history('AAA.L')
+    yahoo.histories['AAA.L'] = yahoo_frame([10.0, 11.0, 12.0, 13.0])
+    threads = set()
+    download = history.download_history
+    monkeypatch.setattr(
+        history,
+        'download_history',
+        lambda ticker, start=None: threads.add(threading.current_thread().name) or download(ticker, start),
+    )
+    monkeypatch.setattr(history, 'save_yahoo_prices', _in_this_thread(history.save_yahoo_prices))
+    done = history.refresh_histories(['BBB.L', 'AAA.L', 'CCC.L'])
+    assert done == {'BBB.L': 'new', 'AAA.L': 'updated', 'CCC.L': 'not found'}  # in the order asked
+    assert all(name.startswith('yahoo-history') for name in threads)  # downloaded in the download threads
+    assert history.stored_history('AAA.L')['close'].tolist() == [10.0, 11.0, 12.0, 13.0]
+    assert history.stored_history('BBB.L')['close'].tolist() == [20.0, 21.0]
+
+
+def test_a_failed_download_of_several_listings_keeps_its_stored_history(yahoo, monkeypatch, caplog):
+    yahoo.histories['AAA.L'] = yahoo_frame([10.0, 11.0])
+    yahoo.histories['BBB.L'] = yahoo_frame([20.0, 21.0])
+    history.refresh_histories(['AAA.L', 'BBB.L'])
+    yahoo.histories['BBB.L'] = yahoo_frame([20.0, 21.0, 22.0])
+    download = history.download_history
+
+    def failing(ticker, start=None):
+        if ticker == 'AAA.L':
+            raise ConnectionError('no answer')
+        return download(ticker, start)
+
+    monkeypatch.setattr(history, 'download_history', failing)
+    assert history.refresh_histories(['AAA.L', 'BBB.L']) == {'AAA.L': 'failed', 'BBB.L': 'updated'}
+    assert history.stored_history('AAA.L')['close'].tolist() == [10.0, 11.0]
+    assert 'Yahoo Finance download failed for AAA.L' in caplog.text
+
+
+def _in_this_thread(save):
+    # the prices are stored by the thread that asked for them, never by a download thread
+    asking = threading.current_thread()
+
+    def checked(*args, **kwargs):
+        assert threading.current_thread() is asking
+        return save(*args, **kwargs)
+
+    return checked
+
+
+def test_a_reachable_yahoo_is_not_checked_again_for_a_minute(monkeypatch):
+    from portfolio_manager.market_data import yahoo
+
+    checks = []
+    monkeypatch.setattr(yahoo, '_reachable_at', None)
+    monkeypatch.setattr(yahoo.requests, 'head', lambda url, timeout: checks.append(url))
+    assert yahoo.is_yahoo_reachable() and yahoo.is_yahoo_reachable()
+    assert len(checks) == 1  # the second answer reused
+    monkeypatch.setattr(yahoo, '_reachable_at', yahoo.time.monotonic() - yahoo.REACHABLE_FOR - 1)
+    assert yahoo.is_yahoo_reachable() and len(checks) == 2  # checked again after a minute
+
+    def unreachable(url, timeout):
+        raise yahoo.requests.ConnectionError
+
+    monkeypatch.setattr(yahoo, '_reachable_at', None)
+    monkeypatch.setattr(yahoo.requests, 'head', unreachable)
+    assert not yahoo.is_yahoo_reachable()
+    monkeypatch.setattr(yahoo.requests, 'head', lambda url, timeout: checks.append(url))
+    assert yahoo.is_yahoo_reachable()  # an unreachable answer is not reused

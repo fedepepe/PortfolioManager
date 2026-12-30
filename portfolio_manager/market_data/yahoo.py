@@ -53,16 +53,24 @@ class Exchanges(Exchange, Enum):
 YAHOO_FINANCE_HOST = 'query1.finance.yahoo.com'
 
 
+REACHABLE_FOR = 60  # seconds a positive reachability check is reused
+_reachable_at: float | None = None  # when Yahoo was last found reachable
+
+
 def is_yahoo_reachable(timeout: float = 3.0) -> bool:
     """Quick connectivity check, to avoid long retries and timeouts per instrument when working offline. An HTTPS
     request, since a plain TCP connection may be accepted locally (e.g. by a VPN or firewall); any HTTP response
-    means the server is reachable.
+    means the server is reachable. A positive answer is reused for REACHABLE_FOR seconds (an update checks twice).
     """
+    global _reachable_at
+    if _reachable_at is not None and time.monotonic() - _reachable_at < REACHABLE_FOR:
+        return True
     try:
         requests.head(f'https://{YAHOO_FINANCE_HOST}', timeout=timeout)
-        return True
     except requests.RequestException:
         return False
+    _reachable_at = time.monotonic()
+    return True
 
 
 def search_ticker(ticker: str) -> yf.search.Search:

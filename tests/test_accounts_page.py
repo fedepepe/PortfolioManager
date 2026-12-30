@@ -248,3 +248,13 @@ def test_the_time_of_the_last_update_follows_the_day_while_the_page_stays_open(c
     failed = {'type': 'Span', 'props': {'children': 'Not updated: no connection'}}
     with pytest.raises(PreventUpdate):  # a failed update stays shown
         portfolio_page.refresh_update_status(4, 'Portfolio CHF', color, title, failed)
+
+
+def test_update_is_disabled_while_the_update_runs(client):
+    # the browser disables the button when the update starts and enables it again when it ends
+    deps = app.server.test_client().get('/_dash-dependencies').get_json()
+    update = next(d for d in deps if 'store-data-version.data' in d['output'])
+    assert update['running'] == {
+        'running': {'button-update.disabled': True},
+        'runningOff': {'button-update.disabled': False},
+    }

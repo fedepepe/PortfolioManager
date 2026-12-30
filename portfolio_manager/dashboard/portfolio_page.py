@@ -455,10 +455,11 @@ def refresh_update_status(_, account_name: str, color: str, title: str, label) -
     Input('button-update', 'n_clicks'),
     State('dropdown-portfolio', 'value'),
     prevent_initial_call=True,
+    running=[(Output('button-update', 'disabled'), True, False)],  # no second click while it runs
 )
 def run_update(n_clicks, account_name: str) -> tuple:
-    """Update the data of the account (Update button); the new data version redraws the figures and the time of the
-    update. A failure is shown next to the button instead (until the page is redrawn).
+    """Update the data of the account (Update button, disabled while the update runs); the new data version redraws
+    the figures and the time of the update. A failure is shown next to the button instead (until the page is redrawn).
     """
     # Dash also calls this when the page is built (prevent_initial_call does not apply, since
     # store-data-version is outside the page): update only on an actual click

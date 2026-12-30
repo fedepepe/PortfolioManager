@@ -27,6 +27,19 @@ def test_final_since_the_next_morning_at_8():
     assert final_since(date(2026, 11, 13)) == datetime(2026, 11, 14, 8, 0)
 
 
+def test_the_last_stored_close_of_each_listing(temp_db):
+    days = pd.bdate_range('2026-11-09', '2026-11-13')
+    a = sql.upsert_yahoo_instrument('A.SW', {'currency': 'CHF'})
+    sql.save_yahoo_prices(a, pd.DataFrame({'close': [1.0, 1.0, 1.0, None, None], 'dividend': 0.5}, index=days))
+    b = sql.upsert_yahoo_instrument('B.SW', {'currency': 'CHF'})
+    sql.save_yahoo_prices(b, pd.DataFrame({'close': 2.0}, index=days[:2]))
+    sql.upsert_yahoo_instrument('EMPTY.SW', {'currency': 'CHF'})  # no prices stored
+    last = sql.query_last_close_dates(['A.SW', 'B.SW', 'EMPTY.SW', 'UNKNOWN.SW'])
+    # the last day with a close (A: its last two days have a distribution only); without one: left out
+    assert last.to_dict() == {'A.SW': pd.Timestamp('2026-11-11'), 'B.SW': pd.Timestamp('2026-11-10')}
+    assert sql.query_last_close_dates(['B.SW']).to_dict() == {'B.SW': pd.Timestamp('2026-11-10')}  # only those asked
+
+
 def test_listings_missing_the_latest_final_day(temp_db):
     listings = [
         ('NEW.SW', '2026-11-17'),

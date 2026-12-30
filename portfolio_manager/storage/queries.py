@@ -479,13 +479,18 @@ def query_first_close_dates(tickers: list[str]) -> pd.Series:
 
 def query_last_close_dates(tickers: list[str]) -> pd.Series:
     """Day of the last stored close of each listing (listings without one are left out), by ticker."""
-    stmt = (
-        select(YahooInstrument.ticker, func.max(YahooPrice.date))
-        .join(YahooInstrument, YahooInstrument.id == YahooPrice.instrument_id)
-        .where(YahooInstrument.ticker.in_(tickers), YahooPrice.close.is_not(None))
-        .group_by(YahooInstrument.ticker)
+    # the latest row of each listing through the key of the prices (listing, day): not a scan of all of them
+    last_day = (
+        select(YahooPrice.date)
+        .where(YahooPrice.instrument_id == YahooInstrument.id, YahooPrice.close.is_not(None))
+        .order_by(YahooPrice.date.desc())
+        .limit(1)
+        .correlate(YahooInstrument)
+        .scalar_subquery()
     )
-    return pd.Series({ticker: pd.Timestamp(day) for ticker, day in select_all(stmt)}, dtype='datetime64[ns]')
+    stmt = select(YahooInstrument.ticker, last_day).where(YahooInstrument.ticker.in_(tickers))
+    days = {ticker: pd.Timestamp(day) for ticker, day in select_all(stmt) if day is not None}
+    return pd.Series(days, dtype='datetime64[ns]')
 
 
 def _replace_list(model: Any, items: list[tuple]):

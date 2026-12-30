@@ -5,6 +5,7 @@ update of an account.
 # Data is cached per account and data version: the version changes whenever an update rewrites the account's
 # data files, so the cache never serves stale data and needs no explicit invalidation.
 # Cached objects are shared by all browser sessions: callers must treat them as read-only.
+import logging
 import os
 import threading
 from datetime import datetime
@@ -27,11 +28,15 @@ from portfolio_manager.storage.files import to_file_name
 from portfolio_manager.storage.tables import derived_folder, tables_version
 from portfolio_manager.utils.progress import tracking_steps
 
+logger = logging.getLogger(__name__)
+
 # tables of the benchmark backtest shown by the dashboard (the others are not loaded)
 BENCHMARK_FIELDS = ['cum_time_weighted_return']
 
 # serializes the updates of the accounts
 _UPDATE_LOCK = threading.Lock()
+_updating: str | None = None  # the account being updated
+_last_update: tuple[str, bool] | None = None  # the account updated last, and whether its update succeeded
 
 
 def _benchmark_name(account: Account) -> str:
@@ -124,6 +129,22 @@ def get_benchmark_data(account: Account) -> PortfolioBacktestData:
 
 
 def update_account(account: Account):
-    """One update at a time: a second request waits for the running one to finish."""
-    with _UPDATE_LOCK, tracking_steps(account.name):
-        refresh_account(account=account)
+    """One update at a time: a second request waits for the running one to finish. A request made while the same
+    account is updating (e.g. from a page reloaded meanwhile) does not update it again once that update succeeded.
+    """
+    global _updating, _last_update
+    if not _UPDATE_LOCK.acquire(blocking=False):
+        running = _updating
+        _UPDATE_LOCK.acquire()
+        if running == account.name and _last_update == (account.name, True):
+            _UPDATE_LOCK.release()
+            logger.info('Update of %s not repeated: it was just updated', account.name)
+            return
+    try:
+        _updating, _last_update = account.name, (account.name, False)
+        with tracking_steps(account.name):
+            refresh_account(account=account)
+        _last_update = (account.name, True)
+    finally:
+        _updating = None
+        _UPDATE_LOCK.release()

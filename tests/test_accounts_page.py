@@ -317,3 +317,56 @@ def test_the_duration_of_each_step_of_an_update_is_logged(monkeypatch, caplog):
         'Update of Portfolio CHF done in 23.5 s',
     ]
     assert progress.current_step() is None
+
+
+def test_a_click_during_the_update_of_the_same_account_does_not_repeat_it(client, monkeypatch):
+    import threading
+
+    import portfolio_manager.dashboard.data_service as service
+
+    started, release, runs = threading.Event(), threading.Event(), []
+
+    def refresh(account):
+        runs.append(account.name)
+        if len(runs) == 1:  # the first update runs until released
+            started.set()
+            release.wait(5)
+
+    monkeypatch.setattr(service, 'refresh_account', refresh)
+    chf = add_account('Portfolio CHF', Brokers.DEGIRO, currency='CHF')
+    eur = add_account('Portfolio EUR', Brokers.DEGIRO, currency='EUR')
+    first = threading.Thread(target=service.update_account, args=(chf,))
+    first.start()
+    assert started.wait(5)
+    # a click on the same account (e.g. a page reloaded meanwhile) and one on another account, while it runs
+    same = threading.Thread(target=service.update_account, args=(chf,))
+    other = threading.Thread(target=service.update_account, args=(eur,))
+    same.start()
+    other.start()
+    release.set()
+    for thread in (first, same, other):
+        thread.join(5)
+    assert sorted(runs) == ['Portfolio CHF', 'Portfolio EUR']  # the same account not updated twice
+
+    # after a failed update, a click waiting for it updates again
+    runs.clear()
+    started.clear()
+    release.clear()
+
+    def failing(account):
+        runs.append(account.name)
+        if len(runs) == 1:
+            started.set()
+            release.wait(5)
+            raise ConnectionError('Degiro unavailable')
+
+    monkeypatch.setattr(service, 'refresh_account', failing)
+    first = threading.Thread(target=lambda: pytest.raises(ConnectionError, service.update_account, chf))
+    first.start()
+    assert started.wait(5)
+    same = threading.Thread(target=service.update_account, args=(chf,))
+    same.start()
+    release.set()
+    for thread in (first, same):
+        thread.join(5)
+    assert runs == ['Portfolio CHF', 'Portfolio CHF']

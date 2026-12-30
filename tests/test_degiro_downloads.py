@@ -80,7 +80,7 @@ def test_the_charts_stored_are_downloaded_over_the_recent_period_the_others_over
         def __init__(self, user_token):
             pass
 
-    def fetch(chart_fetcher, vwd_id, period, resolution):
+    def fetch(chart_fetcher, vwd_id, period):
         periods[vwd_id] = period
         return pd.DataFrame()
 

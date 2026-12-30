@@ -141,8 +141,7 @@ def prices_to_base_curr(account: Account, price_df: pd.DataFrame, curr_info: PD_
         ser = ser.mul(fx_rate, axis=0).mul(factor).rename(ticker)
         price_base_df = pd.concat([price_base_df, ser], axis=1)
     price_base_df.index = pd.to_datetime(price_base_df.index)
-    price_base_df = price_base_df.sort_index()
-    return price_base_df
+    return price_base_df.sort_index()
 
 
 def stored_adjusted_prices(account: Account, tickers: list[str]) -> pd.DataFrame:
@@ -199,8 +198,7 @@ def compute_product_performance(adj_close_df: PD_DATA_TYPES, prod_info_df: PD_DA
         perf_metrics_df = pd.concat([perf_metrics_df, results_dict[PerfDataTabs.RISK_METRICS]], axis=1)
     perf_metrics_df = perf_metrics_df.T.copy()
     perf_metrics_df.index.name = InstrPerfTableCols.ticker
-    perf_metrics_df = perf_metrics_df.reset_index().copy()
-    return perf_metrics_df
+    return perf_metrics_df.reset_index().copy()
 
 
 def compute_single_etf_performance(isin: str) -> pd.DataFrame:
@@ -311,7 +309,7 @@ def search_product_listing(
         if reference is not None and reference.prices.index[-1] < pd.Timestamp(date.today() - MAX_DEGIRO_PRICE_AGE):
             end = reference.prices.index[-1].date()
             return Listing(None, 'not found', 'no recent Degiro prices', f'Degiro prices to {end}')
-        listing = find_listing(
+        return find_listing(
             search=product.isin,
             ticker=product.symbol,
             name=product.name,
@@ -320,7 +318,6 @@ def search_product_listing(
             reference=reference,
             searches=searches,
         )
-        return listing
     except Exception as e:  # any download problem: searched again at the next run
         return Listing(None, 'failed', detail=f'{type(e).__name__}: {e}')
 
@@ -451,7 +448,7 @@ def map_etf_catalog(
     return results
 
 
-def remap_portfolio_listings(apply: bool = False, degiro_prices: DegiroPrices | None = None) -> pd.DataFrame:
+def remap_portfolio_listings(apply: bool = False) -> pd.DataFrame:
     """Search again the listing of the products traded in the accounts, checked on their stored Degiro prices: the
     products whose listing or currency fix would change (product_id, symbol, name, stored, found, rule, currency: the
     currency of the prices if Yahoo reports another one); with apply, they are saved and the new listings downloaded.
@@ -460,8 +457,7 @@ def remap_portfolio_listings(apply: bool = False, degiro_prices: DegiroPrices | 
     products = query_products(product_id=sorted(traded_product_ids()))
     stored = query_degiro_yahoo_map(products['id'].to_list())
     fixed = query_currency_fixes()['currency'].to_dict()
-    degiro_prices = degiro_prices or DegiroPrices()
-    searches, changes = ListingSearches(), []
+    degiro_prices, searches, changes = DegiroPrices(), ListingSearches(), []
     for product in products.itertuples():
         listing = search_product_listing(product, searches, degiro_prices)
         if listing.status == 'failed' or listing.rule in NO_REFERENCE_RULES:
@@ -495,7 +491,7 @@ def export_listing_review():
     fixes = query_currency_fixes()
     review['currency_fixed'] = review['ticker'].map(fixes['currency'])  # the currency of the prices, if not Yahoo's
     columns = ['product_id', 'exchange', 'symbol', 'isin', 'name', 'ticker', 'yahoo_name', 'yahoo_currency']
-    review = review[columns + ['currency_fixed', 'status', 'rule', 'searched_at']].sort_values(['status', 'isin'])
+    review = review[[*columns, 'currency_fixed', 'status', 'rule', 'searched_at']].sort_values(['status', 'isin'])
     sheets = {'Mapping': review.set_index('product_id'), 'Currency fixes': fixes}
     save_df_dict_to_excel(df_dict=sheets, file_name=LISTING_REVIEW_FILE, folder_name=RESULTS_DIR)
 

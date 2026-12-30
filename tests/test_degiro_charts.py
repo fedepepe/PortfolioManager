@@ -19,7 +19,7 @@ def test_the_charts_are_downloaded_at_the_same_time_and_stored_in_order(monkeypa
         def __init__(self, user_token):
             fetchers.add(threading.get_ident())
 
-    def fetch(chart_fetcher, vwd_id, period, resolution):
+    def fetch(chart_fetcher, vwd_id, period):
         with lock:
             running[0] += 1
             most[0] = max(most[0], running[0])
@@ -40,10 +40,9 @@ def test_the_charts_are_downloaded_at_the_same_time_and_stored_in_order(monkeypa
             return {'data': {'id': 1}}
 
     started = time.monotonic()
-    chart_df = charts.fetch_charts(degiro_conn=Conn(), product_info_df=product_info_df)
+    charts.fetch_charts(degiro_conn=Conn(), product_info_df=product_info_df)
     assert time.monotonic() - started < 0.05 * 20 / 2  # not one by one
     assert 1 < most[0] <= charts.CHART_DOWNLOADS
     assert 1 < len(fetchers) <= charts.CHART_DOWNLOADS  # one fetcher per download thread
     # each chart stored once, in the order of the products, by the calling thread
     assert stored == [(i, 100.0 + i) for i in range(1, 21) if i != 5]
-    assert list(chart_df.columns) == [i for i in range(1, 21) if i != 5]

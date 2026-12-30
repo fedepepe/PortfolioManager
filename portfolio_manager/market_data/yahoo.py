@@ -54,10 +54,11 @@ YAHOO_FINANCE_HOST = 'query1.finance.yahoo.com'
 
 
 REACHABLE_FOR = 60  # seconds a positive reachability check is reused
+REACHABLE_TIMEOUT = 3.0  # seconds the reachability check waits for an answer
 _reachable_at: float | None = None  # when Yahoo was last found reachable
 
 
-def is_yahoo_reachable(timeout: float = 3.0) -> bool:
+def is_yahoo_reachable() -> bool:
     """Quick connectivity check, to avoid long retries and timeouts per instrument when working offline. An HTTPS
     request, since a plain TCP connection may be accepted locally (e.g. by a VPN or firewall); any HTTP response
     means the server is reachable. A positive answer is reused for REACHABLE_FOR seconds (an update checks twice).
@@ -66,7 +67,7 @@ def is_yahoo_reachable(timeout: float = 3.0) -> bool:
     if _reachable_at is not None and time.monotonic() - _reachable_at < REACHABLE_FOR:
         return True
     try:
-        requests.head(f'https://{YAHOO_FINANCE_HOST}', timeout=timeout)
+        requests.head(f'https://{YAHOO_FINANCE_HOST}', timeout=REACHABLE_TIMEOUT)
     except requests.RequestException:
         return False
     _reachable_at = time.monotonic()

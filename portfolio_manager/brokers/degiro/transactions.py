@@ -72,8 +72,7 @@ def field_list_to_df(data: Any) -> pd.DataFrame:
     for col in [c for c in df.columns if 'date' in c.lower()]:
         df[col] = pd.DatetimeIndex(pd.to_datetime(df[col], utc=True)).tz_convert(None)
     df = df.set_index('date')
-    df = df.sort_index()
-    return df
+    return df.sort_index()
 
 
 # columns of the saved transactions and cash movements, in the order Degiro returns them (index: date)
@@ -131,8 +130,7 @@ def fetch_tx_history(account: Account, degiro_conn: API | None = None, since: da
 def load_tx_history(account: Account) -> pd.DataFrame:
     """Saved transactions of an account, by date."""
     tx_history_df = query_degiro_records(DegiroTransaction, account.name)[TX_HIST_COLUMNS]
-    tx_history_df = tx_history_df.astype({'product_id': int})
-    return tx_history_df
+    return tx_history_df.astype({'product_id': int})
 
 
 def fetch_account_movements(

@@ -3,9 +3,9 @@
 from datetime import datetime
 
 
-def list_to_str(lst: list[str], sep: str = ', ') -> str | None:
-    """Join a list into one string (None stays None)."""
-    return sep.join(lst) if lst is not None else None
+def list_to_str(lst: list[str]) -> str | None:
+    """Join a list into one string, comma-separated (None stays None)."""
+    return ', '.join(lst) if lst is not None else None
 
 
 def str_to_date(s: str) -> datetime | None:

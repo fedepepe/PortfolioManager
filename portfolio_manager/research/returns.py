@@ -36,7 +36,6 @@ CASH_RATE_SERIES = {
     'NOK': ['NOK_POLICY'],
 }
 DAYS_PER_YEAR = {'GBP': 365, 'JPY': 365, 'AUD': 365, 'CAD': 365, 'NZD': 365}  # money market convention, 360 otherwise
-CURRENCY_GROUP = 'Currencies'
 
 
 def is_currency_pair(ticker: str) -> bool:
@@ -98,7 +97,7 @@ class ResearchData:
         returns = self.returns(freq)
         cash = self.cash_returns(freq)
         currency_cash = pd.DataFrame(
-            {t: cash[c] if c in cash else np.nan for t, c in self.instruments['currency'].items()}, index=cash.index
+            {t: cash.get(c, np.nan) for t, c in self.instruments['currency'].items()}, index=cash.index
         )
         return returns - currency_cash.reindex(index=returns.index, columns=returns.columns)
 

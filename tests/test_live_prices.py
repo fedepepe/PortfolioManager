@@ -19,7 +19,7 @@ ZURICH = 'Europe/Zurich'  # the zone of the prices of the tests
 def store_closes(ticker: str, close: float, currency: str, end: str = '2026-06-12'):
     instrument_id = sql.upsert_yahoo_instrument(ticker, {'name_short': ticker, 'currency': currency})
     days = pd.bdate_range('2026-01-05', end)
-    frame = pd.DataFrame({c: close for c in sql.YAHOO_PRICE_COLUMNS}, index=days)
+    frame = pd.DataFrame(dict.fromkeys(sql.YAHOO_PRICE_COLUMNS, close), index=days)
     frame[['dividend', 'split', 'capital_gain']] = None
     sql.save_yahoo_prices(instrument_id, frame)
 

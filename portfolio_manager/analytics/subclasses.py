@@ -34,7 +34,6 @@ class Region:
     JAPAN = 'Japan'
     ASIA_PACIFIC = 'Asia Pacific'
     EMERGING_MARKETS = 'Emerging Markets'
-    OTHER = 'Other'
 
 
 # Degiro's regions (of equity funds) and the region they belong to
@@ -461,10 +460,7 @@ def sub_classify(asset_class: str, name: str | None, benchmark: str | None, degi
         return (found[0], sources[found[1]]) if found else (None, None)
 
     if asset_class == 'Equity':
-        if degiro_region in DEGIRO_REGIONS:
-            region_found = DEGIRO_REGIONS[degiro_region], 'degiro'
-        else:
-            region_found = region()
+        region_found = (DEGIRO_REGIONS[degiro_region], 'degiro') if degiro_region in DEGIRO_REGIONS else region()
         segment = first(SEGMENT_RULES, *texts)
         return SubClass(segment[0] if segment else 'Broad', *region_found, hedged, hedge_currency)
     if asset_class == 'Fixed Income':

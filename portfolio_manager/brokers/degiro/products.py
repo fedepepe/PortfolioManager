@@ -18,15 +18,10 @@ from portfolio_manager.storage.queries import (
 )
 
 
-def fetch_full_product_catalog(degiro_conn: API | None = None):
+def fetch_full_product_catalog():
     """Download the information of every Degiro product into the database (long)."""
-    if degiro_conn is None:
-        degiro_conn = get_degiro_connection()
-    # FETCH PRODUCT INFO
-    n_start = 0  # get_max_product_id()
-    if n_start is None:
-        n_start = 0
-    n = n_start
+    degiro_conn = get_degiro_connection()
+    n = 0
     while True:
         product_info = get_products_info(degiro_conn, list(range(n, n + 1000)))
         if product_info is not None:
@@ -37,7 +32,7 @@ def fetch_full_product_catalog(degiro_conn: API | None = None):
                     and product_info.data[prod_id].active is True
                 ):
                     insert_product(product_info.data[prod_id])
-        if n > n_start + 40e6:
+        if n > 40e6:
             break
         n += 1000
     return product_info
@@ -54,8 +49,7 @@ def fetch_product_info(degiro_conn: API | None = None, product_ids: int | list[i
     if product_info is None:
         raise RuntimeError('Degiro did not return the information of the products (see the log)')
     # return as dataframe
-    product_info_df = pd.DataFrame.from_dict({k: v.__dict__ for k, v in product_info.data.items()}, orient='index')
-    return product_info_df
+    return pd.DataFrame.from_dict({k: v.__dict__ for k, v in product_info.data.items()}, orient='index')
 
 
 def products_file_name(account: Account) -> str:

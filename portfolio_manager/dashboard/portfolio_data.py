@@ -71,7 +71,7 @@ def breakdown(holdings: pd.DataFrame, column: str, cash: float = 0.0) -> pd.Data
     """Weights by asset class or region (column) with the symbols of each: the largest first, then the cash if given
     (otherwise the weights are those of the invested part), Unknown last.
     """
-    grouped = holdings.groupby(column).agg(weight=('weight', 'sum'), symbols=('symbol', lambda s: ', '.join(s)))
+    grouped = holdings.groupby(column).agg(weight=('weight', 'sum'), symbols=('symbol', ', '.join))
     known = grouped.drop(UNKNOWN, errors='ignore').sort_values('weight', ascending=False)
     parts = [known]
     if cash > 0:

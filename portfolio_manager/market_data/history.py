@@ -152,14 +152,14 @@ def fills_gaps(ticker: str) -> bool:
     return not ticker.endswith('=X') and query_currency_fixes([ticker]).empty
 
 
-def missing_days(ticker: str, daily: pd.DataFrame, start: date, before: date | None = None) -> pd.DataFrame:
-    """The days from start to the day before another (today if None) on which the listing traded (its hourly bars, see
+def missing_days(ticker: str, daily: pd.DataFrame, start: date) -> pd.DataFrame:
+    """The days from start to yesterday on which the listing traded (its hourly bars, see
     hourly_days) but which have no close in its daily bars (daily: YAHOO_PRICE_COLUMNS by date); empty if fills_gaps
     is False. For the checks of the price alerts only: intraday prices, never stored.
     """
     if not fills_gaps(ticker):
         return pd.DataFrame(columns=YAHOO_PRICE_COLUMNS, index=pd.DatetimeIndex([]))
-    hourly = hourly_days(ticker, start, before)
+    hourly = hourly_days(ticker, start)
     with_close = daily.index[daily['close'].notna()] if 'close' in daily else pd.DatetimeIndex([])
     return hourly[~hourly.index.isin(with_close)]
 
@@ -354,15 +354,12 @@ class ListingSearches:
             self.currencies.setdefault(ticker, (listing.history_metadata or {}).get('currency'))
         return self.daily_closes[key]
 
-    def price_gap(
-        self, ticker: str, reference: PriceReference, currency: str | None = None, as_reported: bool = False
-    ) -> float | None:
+    def price_gap(self, ticker: str, reference: PriceReference) -> float | None:
         """Median daily gap between the closes of a listing (converted to the currency of the reference) and the
         reference prices, over the days of both; None without common days or exchange rate. The closes are taken in
-        the given currency, otherwise (unless as_reported) in the currency found for them (see currency_fix),
-        otherwise in the currency Yahoo reports.
+        the currency found for them (see currency_fix), otherwise in the currency Yahoo reports.
         """
-        comparison = self.price_comparison(ticker, reference, currency=currency, as_reported=as_reported)
+        comparison = self.price_comparison(ticker, reference)
         return comparison[0] if comparison is not None else None
 
     def price_comparison(
@@ -604,12 +601,12 @@ def load_quoted_closes(tickers: list[str]) -> pd.DataFrame:
     return pd.DataFrame(closes).reindex(columns=[t for t in tickers if t in closes])
 
 
-def traded_value(tickers: list[str], start: date | None = None) -> tuple[pd.DataFrame, dict[str, str]]:
-    """Daily traded value (close x volume) of listings from a day on, each in the currency of the listing (amounts in
+def traded_value(tickers: list[str]) -> tuple[pd.DataFrame, dict[str, str]]:
+    """Daily traded value (close x volume) of listings, each in the currency of the listing (amounts in
     hundredths, e.g. pence, converted): date x ticker, and the currency of each listing (listings without a known
     currency are left out).
     """
-    df = query_yahoo_prices(tickers, start=start, columns=['close', 'volume'])
+    df = query_yahoo_prices(tickers, columns=['close', 'volume'])
     traded = df.assign(value=df['close'] * df['volume']).pivot(index='date', columns='ticker', values='value')
     currencies = {}
     for ticker, currency in listing_currencies(list(traded.columns)).items():

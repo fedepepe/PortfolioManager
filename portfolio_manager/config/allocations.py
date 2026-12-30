@@ -151,7 +151,7 @@ class Allocation:
     def to_dict(self) -> dict[str, Any]:
         """The allocation as plain data (JSON), e.g. to keep it in the browser while it is edited."""
         data = asdict(self)
-        data['settings'] = {k: v for k, v in self.settings.to_series().items()}
+        data['settings'] = dict(self.settings.to_series().items())
         return data
 
     @classmethod

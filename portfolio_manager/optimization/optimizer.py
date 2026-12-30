@@ -229,14 +229,13 @@ class PortfolioOptimizer:
                     logger.debug('Optimized risk contributions: %s', risk_contrib)
                 self.weights_curr = optim.x
                 return pd.Series(optim.x, index=self.returns_clean.columns, name='weights')
-            else:
-                logger.warning(
-                    'Optimization not successful (status %s: %s); determinant of the covariance matrix: %s',
-                    optim.status,
-                    optim.message,
-                    np.linalg.det(self.cov_mat),
-                )
-                return pd.Series(np.nan, index=self.returns_clean.columns, name='weights')
+            logger.warning(
+                'Optimization not successful (status %s: %s); determinant of the covariance matrix: %s',
+                optim.status,
+                optim.message,
+                np.linalg.det(self.cov_mat),
+            )
+            return pd.Series(np.nan, index=self.returns_clean.columns, name='weights')
         except (ValueError, ZeroDivisionError) as e:
             if not self.returns_clean.empty:
                 logger.warning('Optimization could not be run: %s', e)
@@ -294,7 +293,7 @@ def compute_weights_optim_portfolio(
             args['max_vol'] = extra_args['max_vol']
     elif allocation_method == AllocationStrats.RISK_PARITY:
         if extra_args.get('risk_budget', None) is None:
-            args['risk_budget'] = {asset: 1.0 for asset in prices.columns}
+            args['risk_budget'] = dict.fromkeys(prices.columns, 1.0)
         else:
             args['risk_budget'] = extra_args.get('risk_budget', None)
     logger.debug('Optimization frequency %s, settings %s', optimization_freq, args)

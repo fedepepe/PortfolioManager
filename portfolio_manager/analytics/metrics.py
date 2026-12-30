@@ -36,14 +36,6 @@ class Metric(NamedTuple):
         """The title of the metric in the performance tables."""
         return self.label or self.name
 
-    def to_ag_grid_format_func(self):
-        """JavaScript formatter of the metric for AG Grid."""
-        return (
-            f'params.value ? '
-            f"d3.format('{self.format.replace(':', '').replace('{', '').replace('}', '')}')(params.value) "
-            f": ''"
-        )
-
 
 class Metrics(Metric, Enum):
     """The metrics of the performance tables."""

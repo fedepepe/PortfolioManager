@@ -92,7 +92,7 @@ def download_members(index: StockIndex) -> pd.DataFrame:
     return members_table(index, response.text)
 
 
-def refresh_index_members(today: date | None = None) -> dict[str, int]:
+def refresh_index_members() -> dict[str, int]:
     """Download and save the members of every index; returns the number of members of each (an index whose download
     fails keeps its stored list).
     """
@@ -103,7 +103,7 @@ def refresh_index_members(today: date | None = None) -> dict[str, int]:
         except Exception as e:  # any download or page problem: the stored list is kept
             logger.warning('Members of the %s not downloaded: %s', index.name, e)
             continue
-        save_index_members(index.name, members, today or date.today())
+        save_index_members(index.name, members, date.today())
         counts[index.name] = len(members)
     logger.info('Index members: %s', ', '.join(f'{name} {n}' for name, n in counts.items()))
     return counts

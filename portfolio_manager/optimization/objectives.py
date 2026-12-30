@@ -6,8 +6,7 @@ import numpy as np
 def vol_risk_contr(w, cov_mat):
     """Share of the portfolio variance contributed by each asset."""
     s = compute_pf_vol(w, cov_mat)
-    vol_risk_contr_i = np.multiply(w.T, cov_mat.dot(w.T)) / s**2
-    return vol_risk_contr_i
+    return np.multiply(w.T, cov_mat.dot(w.T)) / s**2
 
 
 def compute_pf_ret(w, mu):

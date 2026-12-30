@@ -36,24 +36,22 @@ class ChartType(str, Enum):
     VOLUME = 'volume'
 
 
+FULL_PERIOD = Interval.P10Y  # Degiro's longest chart period: the whole history of a product
+
+
 class DegiroChartError(Exception):
     """Degiro answered a chart request with an error (e.g. access denied to the chart of a product)."""
 
 
-def fetch_chart(
-    chart_fetcher: ChartFetcher,
-    vwd_id: int,
-    period: Interval = Interval.P10Y,
-    resolution: Interval = Interval.P1D,
-) -> pd.DataFrame:
-    """Fetch price, ohlc and volume series of one product in a single request; empty if Degiro did not answer,
-    DegiroChartError if it answered with an error.
+def fetch_chart(chart_fetcher: ChartFetcher, vwd_id: int, period: Interval = FULL_PERIOD) -> pd.DataFrame:
+    """Fetch the daily price, ohlc and volume series of one product in a single request; empty if Degiro did not
+    answer, DegiroChartError if it answered with an error.
     """
     chart_request = ChartRequest(
         culture='en-US',
         period=period,
         requestid='1',
-        resolution=resolution,
+        resolution=Interval.P1D,
         series=[f'{chart_type.value}:issueid:{int(vwd_id)}' for chart_type in ChartType],
         tz='Europe/Paris',
     )
@@ -81,17 +79,12 @@ def fetch_chart(
     return hist_df
 
 
-def fetch_hist_data_single(
-    chart_fetcher: ChartFetcher,
-    vwd_id: int,
-    period: Interval = Interval.P10Y,
-    resolution: Interval = Interval.P1D,
-) -> pd.DataFrame:
+def fetch_hist_data_single(chart_fetcher: ChartFetcher, vwd_id: int, period: Interval) -> pd.DataFrame:
     """Fetch price, ohlc and volume series of one product in a single request (see fetch_chart); empty, with a
     warning, if Degiro answered with an error.
     """
     try:
-        return fetch_chart(chart_fetcher, vwd_id, period=period, resolution=resolution)
+        return fetch_chart(chart_fetcher, vwd_id, period=period)
     except DegiroChartError as e:
         logger.warning('Degiro chart of vwd id %s unavailable: %s', vwd_id, e)
         return pd.DataFrame()
@@ -99,70 +92,49 @@ def fetch_hist_data_single(
 
 def fetch_charts(
     degiro_conn: API | None = None,
-    product_ids: int | list[int] | None = None,
+    product_ids: list[int] | None = None,
     product_info_df: pd.DataFrame | None = None,
-    chart_type: ChartType = ChartType.PRICE,
-    period: Interval | None = Interval.P10Y,
-    resolution: Interval | None = Interval.P1D,
-    return_df: bool = True,
     since: date | None = None,
-) -> pd.DataFrame:
-    """All historical data is stored into the database; the chart_type column is returned if return_df is True. With
-    since, the products with a stored history are downloaded over the shortest period covering it (see chart_period):
-    their older stored days are kept; the others over period.
+):
+    """Download the charts of the products into the database, over ten years; with since, the products with a stored
+    history over the shortest period covering it (see chart_period): their older stored days are kept.
     """
     if degiro_conn is None:
         degiro_conn = get_degiro_connection()
     if product_info_df is None:
-        if isinstance(product_ids, int):
-            product_ids = [product_ids]
-        # GET PRODUCT INFO
         product_info_df = fetch_product_info(degiro_conn=degiro_conn, product_ids=product_ids)
-    else:
-        product_ids = product_info_df['id'].astype(int).to_list()
-    # ESTABLISH CONNECTION
-    client_details_table = degiro_conn.get_client_details()
-    user_token = client_details_table['data']['id']
-    # FETCH DATA
-    chart_df = pd.DataFrame()
-    if not all([s == 'issueid' for s in product_info_df['vwd_identifier_type'].to_list()]):
-        for prod_id in product_info_df.index:
-            if product_info_df.loc[prod_id, 'vwd_identifier_type'] != 'issueid':
-                vwd_id_found = product_info_df.loc[
-                    (product_info_df['name'] == product_info_df.loc[prod_id, 'name'])
-                    & (product_info_df['vwd_identifier_type'] == 'issueid'),
-                    'vwd_id',
-                ]
-                if not vwd_id_found.empty:
-                    product_info_df.loc[prod_id, 'vwd_id'] = int(vwd_id_found.iloc[0])
-    # restrict product_info_df to entries with a valid vwd_id
+    user_token = degiro_conn.get_client_details()['data']['id']
+    # a product without an issueid takes the vwd id of a product of the same name that has one
+    with_issueid = product_info_df['vwd_identifier_type'] == 'issueid'
+    for prod_id in product_info_df.index[~with_issueid]:
+        same_name = product_info_df['name'] == product_info_df.loc[prod_id, 'name']
+        vwd_id_found = product_info_df.loc[same_name & with_issueid, 'vwd_id']
+        if not vwd_id_found.empty:
+            product_info_df.loc[prod_id, 'vwd_id'] = int(vwd_id_found.iloc[0])
+    # only the products with a vwd id
     product_info_df = product_info_df[product_info_df['vwd_id'].notna()]
     product_ids = product_info_df['id'].astype(int).to_list()
     vwd_ids = [product_info_df.loc[prod_id, 'vwd_id'] for prod_id in product_ids]
-    periods = [period] * len(product_ids)
+    periods = [FULL_PERIOD] * len(product_ids)
     if since is not None:
         stored, recent = query_degiro_hist_products(product_ids), chart_period(since)
-        periods = [recent if product_id in stored else period for product_id in product_ids]
+        periods = [recent if product_id in stored else FULL_PERIOD for product_id in product_ids]
         logger.info(
             'Degiro charts: %d over %s, %d over %s',
             periods.count(recent),
             recent.name,
             len(periods) - periods.count(recent),
-            period.name,
+            FULL_PERIOD.name,
         )
-    histories = _fetch_histories(user_token, list(zip(vwd_ids, periods, strict=True)), resolution=resolution)
+    histories = _fetch_histories(user_token, list(zip(vwd_ids, periods, strict=True)))
     for hist_df, product_id in zip(histories, product_ids, strict=True):
-        if hist_df.empty:
-            continue
-        insert_degiro_hist(product_id=product_id, df=hist_df)
-        if return_df and chart_type.value in hist_df:
-            chart_df = pd.concat([chart_df, hist_df[chart_type.value].rename(product_id)], axis=1)
-    return chart_df.sort_index()
+        if not hist_df.empty:
+            insert_degiro_hist(product_id=product_id, df=hist_df)
 
 
-def charts_file_name(account: Account, chart_name: str, chart_type: ChartType = ChartType.PRICE) -> str:
-    """Excel copy of the saved charts of an account."""
-    return f'{account.name}_{chart_name}_{chart_type.value}'
+def charts_file_name(account: Account, chart_name: str) -> str:
+    """Excel copy of the saved charts (prices) of an account."""
+    return f'{account.name}_{chart_name}_{ChartType.PRICE.value}'
 
 
 def _chart_product_ids(account: Account, chart_name: str) -> list[int]:
@@ -191,12 +163,10 @@ CHART_PERIODS = [
 def chart_period(since: date) -> Interval:
     """The shortest chart period covering the days since a day (ten years beyond five)."""
     days = (date.today() - since).days
-    return next((period for period, covered in CHART_PERIODS if covered >= days), Interval.P10Y)
+    return next((period for period, covered in CHART_PERIODS if covered >= days), FULL_PERIOD)
 
 
-def _fetch_histories(
-    user_token: int, requests: list[tuple[int, Interval]], resolution: Interval
-) -> Iterator[pd.DataFrame]:
+def _fetch_histories(user_token: int, requests: list[tuple[int, Interval]]) -> Iterator[pd.DataFrame]:
     """The charts of the products (vwd id, period), in their order, downloaded CHART_DOWNLOADS at a time (see
     fetch_hist_data_single); each download thread with its own connection.
     """
@@ -206,7 +176,7 @@ def _fetch_histories(
         if not hasattr(local, 'fetcher'):
             local.fetcher = ChartFetcher(user_token=user_token)
         vwd_id, period = request
-        return fetch_hist_data_single(chart_fetcher=local.fetcher, vwd_id=vwd_id, period=period, resolution=resolution)
+        return fetch_hist_data_single(chart_fetcher=local.fetcher, vwd_id=vwd_id, period=period)
 
     with ThreadPoolExecutor(max_workers=CHART_DOWNLOADS, thread_name_prefix='degiro-chart') as pool:
         yield from pool.map(fetch, requests)
@@ -221,9 +191,7 @@ def fetch_portfolio_charts(
     """Download the price charts of the products of an account (or of the exchange rates) into the database, with an
     Excel copy; with since, only the recent part of the stored ones (see fetch_charts).
     """
-    fetch_charts(
-        degiro_conn=degiro_conn, product_ids=_chart_product_ids(account, chart_name), return_df=False, since=since
-    )
+    fetch_charts(degiro_conn=degiro_conn, product_ids=_chart_product_ids(account, chart_name), since=since)
     save_df_to_excel(
         df=load_portfolio_charts(account, chart_name=chart_name),
         file_name=charts_file_name(account, chart_name),
@@ -231,11 +199,9 @@ def fetch_portfolio_charts(
     )
 
 
-def load_portfolio_charts(
-    account: Account, chart_name: str = PRODUCTS_CHART_FILE_NAME, chart_type: ChartType = ChartType.PRICE
-) -> pd.DataFrame:
-    """Saved charts of an account: date x product id (products with data only)."""
-    chart_df = query_degiro_hist(_chart_product_ids(account, chart_name), columns=chart_type.value)
+def load_portfolio_charts(account: Account, chart_name: str = PRODUCTS_CHART_FILE_NAME) -> pd.DataFrame:
+    """Saved prices of the charts of an account: date x product id (products with data only)."""
+    chart_df = query_degiro_hist(_chart_product_ids(account, chart_name), columns=ChartType.PRICE.value)
     chart_df.index.name, chart_df.columns.name = None, None
     return chart_df
 

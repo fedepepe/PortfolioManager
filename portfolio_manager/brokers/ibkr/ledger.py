@@ -306,8 +306,7 @@ def instrument_details(rows: dict[str, list[dict]]) -> pd.DataFrame:
                     (r.get('description') or None, r.get('symbol') or None, r.get('isin') or None, r['currency'],
                      product_type(r)),
                 )  # fmt: skip
-    table = pd.DataFrame.from_dict(details, orient='index', columns=INSTRUMENT_COLUMNS)
-    return table
+    return pd.DataFrame.from_dict(details, orient='index', columns=INSTRUMENT_COLUMNS)
 
 
 def ibkr_instruments(account: Account) -> pd.DataFrame:

@@ -400,7 +400,7 @@ def start_text(backtest: SavedBacktest) -> str:
 
 
 # WARM-UP
-def warm_up(account: Account, allocation: Allocation, filters: tuple[str, ...] = ('currency',)):
+def warm_up(account: Account, allocation: Allocation):
     """Compute in the background (cached) what steps 3 and 4 of an allocation show: the candidates of its buckets with
     the default filters, and its saved backtest; the page then shows them at once.
     """
@@ -409,9 +409,7 @@ def warm_up(account: Account, allocation: Allocation, filters: tuple[str, ...] =
         try:
             for asset_class in allocation.active_classes():
                 for bucket in allocation.class_buckets(asset_class):
-                    candidate_rows(
-                        account, allocation, asset_class, bucket.value, 'currency' in filters, 'leveraged' in filters
-                    )
+                    candidate_rows(account, allocation, asset_class, bucket.value, True, False)
             if allocation.name:
                 saved_backtest(account, allocation.name)
         except Exception:

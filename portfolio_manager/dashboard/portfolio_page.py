@@ -32,6 +32,7 @@ from portfolio_manager.dashboard.common import (
     window_choice,
     window_id,
     windowed_graph,
+    with_picked_option,
     with_ui_revision,
     with_window_return,
 )
@@ -521,10 +522,7 @@ def search_instruments(search_value: str | None, value: str | None, options: lis
         }
         for r in results_df.itertuples()
     ]
-    # the selected instrument must stay among the options to remain displayed
-    if value is not None and value not in [o['value'] for o in new_options]:
-        new_options += [o for o in (options or []) if o['value'] == value]
-    return new_options
+    return with_picked_option(new_options, value, options)
 
 
 # update instrument chart with the selected instrument

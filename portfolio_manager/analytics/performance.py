@@ -51,10 +51,10 @@ def load_performance_data_benchmark(account: Account) -> dict[str, pd.DataFrame]
         return {PerfDataTabs.RISK_METRICS: pd.DataFrame()}
 
 
-def save_performance_data(results_dict: dict[str, pd.DataFrame], file_name: str, saved_at: float | None = None):
-    """Save performance results: Parquet tables and Excel file; saved_at (default: now) is the computation time."""
+def save_performance_data(results_dict: dict[str, pd.DataFrame], file_name: str):
+    """Save performance results: Parquet tables and Excel file."""
     save_df_dict_to_excel(df_dict=results_dict, folder_name=RESULTS_DIR, file_name=file_name)
-    save_performance_tables(results_dict, file_name, saved_at=saved_at)
+    save_performance_tables(results_dict, file_name)
 
 
 def save_performance_tables(results_dict: dict[str, pd.DataFrame], file_name: str, saved_at: float | None = None):

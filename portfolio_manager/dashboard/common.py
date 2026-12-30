@@ -29,9 +29,16 @@ LAYOUT_TEMPLATE = 'plotly_dark'
 SERIES_COLORS = list(pio.templates[LAYOUT_TEMPLATE].layout.colorway)
 
 
-def loading_wrapper(children, delay_show: int = 0) -> dcc.Loading:
-    """Show a spinner while the children are loading (from delay_show milliseconds: none for quick refreshes)."""
-    return dcc.Loading(type='default', children=children, delay_show=delay_show)
+def loading_wrapper(children) -> dcc.Loading:
+    """Show a spinner while the children are loading."""
+    return dcc.Loading(type='default', children=children)
+
+
+def with_picked_option(new_options: list[dict], value, options: list[dict] | None) -> list[dict]:
+    """The options of a search dropdown, with the picked one kept among them (otherwise it is no longer displayed)."""
+    if value is not None and value not in [o['value'] for o in new_options]:
+        new_options += [o for o in (options or []) if o['value'] == value]
+    return new_options
 
 
 def card_wrapper(children) -> dbc.Card:
@@ -76,7 +83,7 @@ def metrics_table(risk_metrics_dct: dict[str, PD_DATA_TYPES | None], currency: s
         html.Th(header_label(label), style={'borderBottom': f'3px solid {SERIES_COLORS[n % len(SERIES_COLORS)]}'})
         for n, label in enumerate(risk_metrics_dct)
     ]
-    header = html.Tr([html.Th('Performance Metric')] + titles)
+    header = html.Tr([html.Th('Performance Metric'), *titles])
     rows = [html.Tr([html.Td(metric)] + [html.Td(value) for value in row]) for metric, row in values.iterrows()]
     return html.Table([html.Thead(header), html.Tbody(rows)], className='metrics-table')
 
@@ -290,5 +297,4 @@ def compute_corr_mat(df) -> pd.DataFrame:
     corr_mat = np.tril(corr_mat)
     corr_mat[np.triu_indices(corr_mat.shape[0], 1)] = np.nan
     corr_df = pd.DataFrame(corr_mat, columns=df.columns, index=df.columns)
-    corr_df = corr_df.loc[list(reversed(df.columns)), :]
-    return corr_df
+    return corr_df.loc[list(reversed(df.columns)), :]

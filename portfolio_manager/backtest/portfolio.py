@@ -81,7 +81,6 @@ class PortfolioGeneric:
     @abstractmethod
     def rebalance(self):
         """Change the positions (implemented by each portfolio type)."""
-        pass
 
 
 class PortfolioRebalanceType(Enum):
@@ -99,20 +98,19 @@ class Portfolio(PortfolioGeneric):
         current_prices: np.ndarray | pd.Series | None = None,
         target_exp: np.ndarray | pd.Series | None = None,
         units: np.ndarray | pd.Series | None = None,
-        rebalance_type: PortfolioRebalanceType = PortfolioRebalanceType.MINIMAL,
     ):
-        """Trade to the target weights (or units), paying the transaction costs; a minimal rebalancing that would
-        overdraw the cash becomes a full one.
+        """Trade to the target weights (or units), paying the transaction costs: a minimal rebalancing, or a full one
+        when the minimal one would overdraw the cash.
         """
         if target_exp is None and units is None:
             raise AttributeError('At least one between target_exp and units must be provided.')
         # estimate transaction costs
         self.txn_costs = 0 * current_prices
-        current_units = self.compute_current_units(current_prices, target_exp, units, rebalance_type=rebalance_type)
+        current_units = self.compute_current_units(current_prices, target_exp, units)
         txn_values = self.compute_txn_values(current_prices, current_units)
         self.txn_costs = -self.compute_txn_costs(txn_values)
         # compute effective trades
-        current_units = self.compute_current_units(current_prices, target_exp, units, rebalance_type=rebalance_type)
+        current_units = self.compute_current_units(current_prices, target_exp, units)
         txn_values = self.compute_txn_values(current_prices, current_units)
         if self.get_current_cash_balance() + np.nansum(txn_values - self.compute_txn_costs(txn_values)) < 0:
             current_units = self.compute_current_units(
@@ -139,8 +137,7 @@ class Portfolio(PortfolioGeneric):
     ) -> np.ndarray | pd.Series:
         """Value of the trades to the given units (negative: purchases)."""
         change_units = current_units - self.previous_units
-        txn_values = -change_units * current_prices
-        return txn_values
+        return -change_units * current_prices
 
     def compute_current_units(
         self,

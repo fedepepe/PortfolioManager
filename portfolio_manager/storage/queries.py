@@ -12,7 +12,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from portfolio_manager.alerts.rules import AlertKind, Breach
-from portfolio_manager.brokers.degiro.definitions import Exchanges, ProductTypes
+from portfolio_manager.brokers.degiro.definitions import ProductTypes
 from portfolio_manager.brokers.degiro.models import DegiroProductItem
 from portfolio_manager.config.account_settings import Benchmark
 from portfolio_manager.config.account_settings import BenchmarkComponent as Component
@@ -636,13 +636,11 @@ def save_interest_rates(series: str, values: pd.Series):
         session.commit()
 
 
-def query_interest_rates(series: list[str] | None = None, start: date | None = None) -> pd.DataFrame:
-    """Stored interest rates (every series if none is given), from a day on: date x series, decimals."""
+def query_interest_rates(series: list[str] | None = None) -> pd.DataFrame:
+    """Stored interest rates (every series if none is given): date x series, decimals."""
     stmt = select(InterestRate.series, InterestRate.date, InterestRate.value)
     if series is not None:
         stmt = stmt.where(InterestRate.series.in_(series))
-    if start is not None:
-        stmt = stmt.where(InterestRate.date >= start)
     df = pd.read_sql(stmt, engine)
     df['date'] = pd.to_datetime(df['date'])
     return df.pivot(index='date', columns='series', values='value').sort_index()
@@ -651,7 +649,7 @@ def query_interest_rates(series: list[str] | None = None, start: date | None = N
 def query_interest_rate_last_dates() -> dict[str, date]:
     """Last stored day of each interest rate series, by key."""
     stmt = select(InterestRate.series, func.max(InterestRate.date)).group_by(InterestRate.series)
-    return {series: day for series, day in select_all(stmt)}
+    return dict(select_all(stmt))
 
 
 def select_all(stmt) -> list[tuple]:
@@ -849,44 +847,29 @@ def _commit(session: Session, message: str | None = None):
 
 
 def query_products(
-    product_name: str | None = None,
     product_id: int | list[int] | None = None,
     product_isin: str | None = None,
-    product_symbol: str | None = None,
     product_type: ProductTypes | None = None,
     tradable: bool | None = None,
-    exchange: Exchanges | int | None = None,
 ) -> pd.DataFrame:
     """Products of the Degiro catalog matching all the given filters."""
     query = select(Product)
-    if isinstance(exchange, Exchanges):
-        exchange = exchange.value
-    if product_name is not None:
-        query = query.where(Product.name == product_name)
     if isinstance(product_id, list):
         query = query.where(Product.id.in_([int(i) for i in product_id]))
     elif product_id is not None:
         query = query.where(Product.id == product_id)
     if product_isin is not None:
         query = query.where(Product.isin == product_isin)
-    if product_symbol is not None:
-        query = query.where(Product.symbol == product_symbol)
     if product_type is not None:
         query = query.where(Product.product_type == product_type)
     if tradable is not None:
         query = query.where(Product.tradable == tradable)
-    if exchange is not None:
-        query = query.where(Product.exchange_id == exchange)
     df = pd.read_sql(query, engine)
-    df = df.set_index('id', drop=False)
-    return df
+    return df.set_index('id', drop=False)
 
 
 def query_degiro_hist(
-    product_ids: int | list[int],
-    columns: str | list[str] | None = None,
-    date_start: pd.Timestamp | None = None,
-    date_stop: pd.Timestamp | None = None,
+    product_ids: int | list[int], columns: str | list[str] | None = None
 ) -> pd.DataFrame | dict[str, pd.DataFrame]:
     """Returns a date x product_id dataframe per requested field (a single dataframe if one field is requested)."""
     if isinstance(product_ids, int):
@@ -895,14 +878,9 @@ def query_degiro_hist(
         columns = DEGIRO_HIST_COLS
     elif isinstance(columns, str):
         columns = [columns]
-    cond = DegiroHistData.product_id.in_(product_ids)
-    if date_start is not None:
-        cond = cond & (DegiroHistData.date >= pd.Timestamp(date_start).date())
-    if date_stop is not None:
-        cond = cond & (DegiroHistData.date < pd.Timestamp(date_stop).date())
     stmt = select(
         DegiroHistData.product_id, DegiroHistData.date, *[DegiroHistData.__table__.c[col] for col in columns]
-    ).where(cond)
+    ).where(DegiroHistData.product_id.in_(product_ids))
     df = pd.read_sql(stmt, engine)
     df['date'] = pd.to_datetime(df['date'])
     data = {col: df.pivot(columns='product_id', index='date', values=col).sort_index() for col in columns}
@@ -947,12 +925,6 @@ def query_degiro_hist_products(product_ids: list[int]) -> set[int]:
         return {int(p) for p in connection.execute(stmt).scalars()}
 
 
-def get_max_product_id() -> int:
-    """Largest product id in the catalog."""
-    with SessionLocal() as session:
-        return session.query(func.max(Product.id)).all()[0][0]
-
-
 SAA_TABLES = (SaaInstrument, SaaBucket, SaaClass)  # the parts of an allocation, keyed by account and allocation
 
 
@@ -962,7 +934,7 @@ def save_allocation(account_name: str, allocation: Allocation):
     with SessionLocal() as session:
         _delete_allocation(session, account_name, allocation.name)
         key = {'account': account_name, 'allocation': allocation.name}
-        settings = json.dumps({k: v for k, v in allocation.settings.to_series().items()})
+        settings = json.dumps(dict(allocation.settings.to_series().items()))
         session.add(
             SaaAllocation(
                 account=account_name,

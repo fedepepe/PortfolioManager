@@ -128,14 +128,13 @@ def save_df_dict_to_excel(
                 df.to_excel(writer, sheet_name=df_name)
 
 
-def load_df_from_excel(file_name: str, folder_name: str = None, sheet_name: str | list[str] = 'Sheet1') -> pd.DataFrame:
-    """Read one sheet (or several) of a file."""
+def load_df_from_excel(file_name: str, folder_name: str = None) -> pd.DataFrame:
+    """Read the first sheet of a file (as saved by save_df_to_excel)."""
     if folder_name is not None:
         file_path = os.path.abspath(f'{folder_name}/{to_file_name(file_name)}.xlsx')
     else:
         file_path = os.path.abspath(f'{to_file_name(file_name)}.xlsx')
-    df = pd.read_excel(f'{file_path}', sheet_name=sheet_name, index_col=0)
-    return df
+    return pd.read_excel(file_path, sheet_name='Sheet1', index_col=0)
 
 
 def load_df_dict_from_excel(file_name: str, folder_name: str = None) -> dict[str, pd.DataFrame | str]:
@@ -144,5 +143,4 @@ def load_df_dict_from_excel(file_name: str, folder_name: str = None) -> dict[str
         file_path = os.path.abspath(f'{folder_name}/{to_file_name(file_name)}.xlsx')
     else:
         file_path = os.path.abspath(f'{to_file_name(file_name)}.xlsx')
-    df = pd.read_excel(f'{file_path}', sheet_name=None, index_col=0)
-    return df
+    return pd.read_excel(f'{file_path}', sheet_name=None, index_col=0)

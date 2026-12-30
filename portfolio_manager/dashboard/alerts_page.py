@@ -29,6 +29,7 @@ from portfolio_manager.alerts.telegram import TELEGRAM_FILE, TelegramError, send
 from portfolio_manager.alerts.watchlist import portfolio_instruments, watch_listing, watchlist_bands
 from portfolio_manager.analytics.price_updates import user_download
 from portfolio_manager.config.accounts import list_accounts
+from portfolio_manager.dashboard.common import with_picked_option
 from portfolio_manager.market_data.history import listing_currencies
 from portfolio_manager.storage.queries import (
     query_alert_monitor_on,
@@ -136,7 +137,7 @@ def watchlist_table() -> html.Table | html.Div:
             low, high = row[f'low_{months}m'], row[f'high_{months}m']
             cells.append(html.Td(f'{number(low)} / {number(high)}' if not pd.isna(low) else 'history too short'))
         button_id = {'type': 'alerts-remove', 'ticker': row['ticker'], 'currency': row['currency']}
-        rows.append(html.Tr(cells + [html.Td(dbc.Button('Remove', id=button_id, size='sm', color='link'))]))
+        rows.append(html.Tr([*cells, html.Td(dbc.Button('Remove', id=button_id, size='sm', color='link'))]))
     return html.Table([html.Thead(header), html.Tbody(rows)], className='metrics-table')
 
 
@@ -496,9 +497,7 @@ def search_listings(text: str | None, value: str | None, options: list | None) -
     if not text or not text.strip():
         raise PreventUpdate  # keep the options, so that the picked listing stays displayed
     new_options = search_options(text)
-    if value is not None and value not in [o['value'] for o in new_options]:
-        new_options += [o for o in (options or []) if o['value'] == value]
-    return new_options
+    return with_picked_option(new_options, value, options)
 
 
 @callback(

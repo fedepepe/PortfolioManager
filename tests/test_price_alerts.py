@@ -10,6 +10,7 @@ import requests
 import portfolio_manager.alerts.monitor as monitor_module
 import portfolio_manager.alerts.telegram as telegram
 import portfolio_manager.storage.queries as sql
+from portfolio_manager.alerts.currency import PRICE_COLUMNS
 from portfolio_manager.alerts.logon_task import install_script, quoted
 from portfolio_manager.alerts.monitor import (
     GAPS_KEPT,
@@ -142,9 +143,9 @@ class Fakes:
             missing=self.missing_closes,
         )
 
-    def missing_closes(self, ticker: str, closes: pd.Series, start) -> pd.Series:
+    def missing_closes(self, ticker: str, history: pd.DataFrame, start) -> pd.DataFrame:
         self.missing_asked.append(ticker)
-        return self.missing.get(ticker, pd.Series(dtype=float))
+        return self.missing.get(ticker, pd.Series(dtype=float)).to_frame('close').reindex(columns=PRICE_COLUMNS)
 
 
 def store_closes(ticker: str, series: pd.Series, name: str = 'Test fund', currency: str = 'USD'):
@@ -301,14 +302,14 @@ def test_alert_message():
     breach = Breach('IWDA.L', AlertKind.HIGH, 6, 101.234, at('2026-06-15', 14, 5), 100.0, date(2026, 2, 3), 'USD')
     assert alert_message(breach, 'iShares Core MSCI World') == (
         'IWDA.L (iShares Core MSCI World): 6-month high in USD\n'
-        '101.23 USD at 14:05 on 15 Jun 2026; highest close 100.00 USD on 03 Feb 2026'
+        '101.23 USD at 14:05 on 15 Jun 2026; highest adjusted close 100.00 USD on 03 Feb 2026'
     )
     in_chf = Breach(
         'IWDA.L', AlertKind.LOW, 3, 88.0, at('2026-06-15', 14, 5), 89.0, date(2026, 5, 4), 'CHF', 100.0, 'USD'
     )
     assert alert_message(in_chf) == (
         'IWDA.L: 3-month low in CHF\n'
-        '88.00 CHF (100.00 USD) at 14:05 on 15 Jun 2026; lowest close 89.00 CHF on 04 May 2026'
+        '88.00 CHF (100.00 USD) at 14:05 on 15 Jun 2026; lowest adjusted close 89.00 CHF on 04 May 2026'
     )
 
 
@@ -492,7 +493,7 @@ def test_the_alerts_of_a_listing_in_another_currency(temp_db):
     # in USD 99 is above the low of 95; in CHF 79.20 is below every close (80 since June, 85.50 at the lowest before)
     assert fakes.sent == [
         'X (Test fund): 12-month low in CHF\n'
-        '79.20 CHF (99.00 USD) at 10:00 on 15 Jun 2026; lowest close 80.00 CHF on 01 Jun 2026'
+        '79.20 CHF (99.00 USD) at 10:00 on 15 Jun 2026; lowest adjusted close 80.00 CHF on 01 Jun 2026'
     ]
 
 
@@ -564,9 +565,9 @@ def test_live_prices_in_the_currency_yahoo_reports(temp_db):
     monitor.step()
     assert sorted(fakes.sent) == [
         'VDET.SW (EM bonds): 12-month low in CHF\n'
-        '35.00 CHF at 09:00 on 15 Jun 2026; lowest close 35.63 CHF on 12 Jun 2026',
+        '35.00 CHF at 09:00 on 15 Jun 2026; lowest adjusted close 35.63 CHF on 12 Jun 2026',
         'VDET.SW (EM bonds): 12-month low in USD\n'
-        '40.48 USD (35.00 CHF) at 09:00 on 15 Jun 2026; lowest close 41.21 USD on 12 Jun 2026',
+        '40.48 USD (35.00 CHF) at 09:00 on 15 Jun 2026; lowest adjusted close 41.21 USD on 12 Jun 2026',
     ]
 
 
@@ -730,11 +731,14 @@ def test_a_breach_is_checked_again_with_the_closes_missing_from_yahoo(temp_db):
 
 
 def test_the_missing_closes_are_the_official_ones_first_then_the_last_hourly_prices(monkeypatch):
-    # stored: up to 26 Dec; Yahoo's daily bars: the 29 Dec close published since, 18 Dec never; its hourly bars: both
-    days = pd.bdate_range('2026-12-14', '2026-12-29')
-    stored = pd.Series(10.0, index=days[(days != '2026-12-18') & (days < '2026-12-29')])
+    # stored: up to 28 Dec, 18 Dec without a close; Yahoo's daily bars: the 29 Dec close published since (and a
+    # distribution), 18 Dec never; its hourly bars: both
+    days = pd.bdate_range('2026-12-14', '2026-12-28')
+    stored = pd.DataFrame({'close': 10.0, 'dividend': float('nan'), 'capital_gain': float('nan')}, index=days)
+    stored.loc['2026-12-18', 'close'] = float('nan')
     official = pd.DataFrame(
-        {'close': [10.0, float('nan'), 12.5]}, index=pd.DatetimeIndex(['2026-12-17', '2026-12-18', '2026-12-29'])
+        {'close': [10.0, float('nan'), 12.5], 'dividend': [float('nan'), float('nan'), 0.3]},
+        index=pd.DatetimeIndex(['2026-12-17', '2026-12-18', '2026-12-29']),
     )
     hourly = pd.DataFrame({'close': [11.0, 12.9]}, index=pd.DatetimeIndex(['2026-12-18', '2026-12-29']))
     asked = []
@@ -746,5 +750,34 @@ def test_the_missing_closes_are_the_official_ones_first_then_the_last_hourly_pri
     monkeypatch.setattr(monitor_module, 'download_history', lambda ticker, start: official)
     monkeypatch.setattr(monitor_module, 'missing_days', hourly_missing)
     found = missing_closes('X', stored, days[0].date())
-    assert found.to_dict() == {pd.Timestamp('2026-12-18'): 11.0, pd.Timestamp('2026-12-29'): 12.5}  # not 12.9
+    assert found['close'].to_dict() == {pd.Timestamp('2026-12-18'): 11.0, pd.Timestamp('2026-12-29'): 12.5}  # not 12.9
+    assert found.loc['2026-12-29', 'dividend'] == 0.3 and pd.isna(found.loc['2026-12-18', 'dividend'])
     assert asked == [pd.Timestamp('2026-12-29')]
+
+
+def test_lows_and_highs_are_those_of_the_closes_adjusted_for_distributions(temp_db):
+    # V3GH.SW on 30 Dec 2026: its lowest close (20 Nov) came before a distribution: adjusted, the price is above it
+    series = closes({'2026-03-16': 101.0, '2026-05-15': 98.0}, end='2026-06-12')
+    dividends = pd.Series(float('nan'), index=series.index)
+    dividends[pd.Timestamp('2026-06-01')] = 3.0  # ex-date: the closes before it scaled by 1 - 3 / 100
+    series[series.index >= pd.Timestamp('2026-06-01')] = 97.9
+    for ticker in ('D', 'R'):
+        instrument_id = sql.upsert_yahoo_instrument(ticker, {'name_short': 'Bond fund', 'currency': 'USD'})
+        sql.save_yahoo_prices(
+            instrument_id, pd.DataFrame({'close': series, 'dividend': dividends if ticker == 'D' else None})
+        )
+        sql.add_to_watchlist(ticker, 'USD')
+    sql.save_alert_monitor_on(True)
+    fakes = Fakes(at('2026-06-15', 10))
+    time = pd.Timestamp('2026-06-15 09:55', tz=MARKET_TIME_ZONE)
+    fakes.prices = {'D': (97.5, time), 'R': (97.5, time)}
+    fakes.monitor().step()
+    alerts = {b.ticker: b for b, _ in sql.query_price_alerts()}
+    assert set(alerts) == {'R'}  # D: 98 x 0.97 = 95.06 before the distribution, not a low
+    assert alerts['R'].extreme == 97.9
+    bands = watchlist_bands(date(2026, 6, 15)).set_index('ticker')
+    assert bands.loc['D', 'last_close'] == 97.9  # the actual last close
+    assert bands.loc['D', 'low_3m'] == pytest.approx(98.0 * 0.97)
+    assert bands.loc['D', 'high_6m'] == pytest.approx(101.0 * 0.97)
+    assert bands.loc['R', 'low_3m'] == 97.9
+    assert 'lowest adjusted close 97.90 USD' in alert_message(alerts['R'])

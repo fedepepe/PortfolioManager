@@ -313,7 +313,9 @@ def build_content_alerts() -> html.Div:
                     html.H4('Price alerts'),
                     html.Div(
                         f'A Telegram message when the price of an instrument of the watchlist reaches its lowest or '
-                        f'highest close of the last {windows} months (the longest window reached). Prices are checked '
+                        f'highest close of the last {windows} months (the longest window reached; closes adjusted for '
+                        f'distributions, so that a distributing fund is compared with its past on equal terms). '
+                        f'Prices are checked '
                         f'on weekdays from {MARKET_OPEN:%H:%M} to {MARKET_CLOSE:%H:%M} (Zurich time) by the monitor, '
                         f'a background process of its own (the dashboard may be closed); meanwhile the computer is '
                         f'kept awake.',

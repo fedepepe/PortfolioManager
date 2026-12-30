@@ -20,11 +20,11 @@ from zoneinfo import ZoneInfo
 
 import pandas as pd
 
-from portfolio_manager.alerts.currency import conversion, converted_closes, live_currencies
+from portfolio_manager.alerts.currency import PRICE_COLUMNS, conversion, converted_closes, history_of, live_currencies
 from portfolio_manager.alerts.rules import WINDOW_MONTHS, AlertKind, Breach, breaches
 from portfolio_manager.alerts.telegram import send_message
 from portfolio_manager.config.settings import DATA_DIR
-from portfolio_manager.market_data.history import download_history, listing_currencies, missing_days
+from portfolio_manager.market_data.history import adjusted_close, download_history, listing_currencies, missing_days
 from portfolio_manager.market_data.yahoo import latest_prices
 from portfolio_manager.storage.queries import (
     mark_price_alert_sent,
@@ -99,7 +99,7 @@ def alert_message(breach: Breach, name: str | None = None) -> str:
     return (
         f'{label}: {breach.window_months}-month {breach.kind.value}{" in " + breach.currency if unit else ""}\n'
         f'{breach.price:,.2f}{unit}{own} at {breach.price_at:%H:%M} on {breach.price_at:%d %b %Y}; '
-        f'{extreme} close {breach.extreme:,.2f}{unit} on {breach.extreme_day:%d %b %Y}'
+        f'{extreme} adjusted close {breach.extreme:,.2f}{unit} on {breach.extreme_day:%d %b %Y}'
     )
 
 
@@ -114,18 +114,20 @@ class MonitorStatus:
     last_error: str | None = None  # of the last poll or sending (None: they succeeded)
 
 
-def missing_closes(ticker: str, closes: pd.Series, start: date) -> pd.Series:
-    """The closes of the days since start missing from the stored ones of a listing (closes), by date, for the check
-    of a breach only (kept in memory, never stored): the official closes Yahoo published since the last update of the
-    stored history (its daily bars downloaded again: e.g. those of the European listings, some days published after
-    the opening), then, for the trading days still without a close in Yahoo's daily bars, the last price of their
-    hourly bars (market_data.history.missing_days).
+def missing_closes(ticker: str, history: pd.DataFrame, start: date) -> pd.DataFrame:
+    """The days since start without a close in the stored history of a listing (history: PRICE_COLUMNS by date), with
+    their close and distributions (PRICE_COLUMNS by date), for the check of a breach only (kept in memory, never
+    stored): the official closes Yahoo published since the last update of the stored history (its daily bars
+    downloaded again: e.g. those of the European listings, some days published after the opening), then, for the
+    trading days still without a close in Yahoo's daily bars, the last price of their hourly bars
+    (market_data.history.missing_days; no distributions).
     """
-    stored = closes.dropna()
-    official = download_history(ticker, start=start)['close'].dropna()
-    official = official[~official.index.isin(stored.index)]
-    known = pd.concat([stored, official]).sort_index()
-    hourly = missing_days(ticker, known.to_frame('close'), start)['close']
+    stored = history.index[history['close'].notna()]
+    official = download_history(ticker, start=start).reindex(columns=PRICE_COLUMNS)
+    official = official[official['close'].notna() & ~official.index.isin(stored)]
+    known = pd.DataFrame({'close': 1.0}, index=stored.union(official.index))
+    hourly = missing_days(ticker, known, start).reindex(columns=PRICE_COLUMNS)
+    hourly[['dividend', 'capital_gain']] = float('nan')
     if not official.empty or not hourly.empty:
         logger.info(
             'Price alerts: %s checked with the closes published since the last update (%s) and the last hourly prices '
@@ -148,11 +150,11 @@ class AlertMonitor:
         prices: Callable[[list[str]], dict] = latest_prices,
         notify: Callable[[str], None] = send_message,
         awake: Callable[[bool], bool] = keep_awake,
-        missing: Callable[[str, pd.Series, date], pd.Series] = missing_closes,
+        missing: Callable[[str, pd.DataFrame, date], pd.DataFrame] = missing_closes,
     ):
         self._now, self._prices, self._notify, self._awake, self._missing = now, prices, notify, awake, missing
         self._keeping_awake = False
-        self._gaps: dict[str, tuple[datetime, pd.Series]] = {}  # the missing closes of a listing, when looked up
+        self._gaps: dict[str, tuple[datetime, pd.DataFrame]] = {}  # the missing closes of a listing, when looked up
         self.status = MonitorStatus()
 
     def run(self, passes: int | None = None):
@@ -229,9 +231,10 @@ class AlertMonitor:
             self.status = replace(self.status, last_poll=now, prices=0)
             return hide_secrets(f'Prices not received: {e}')
         start = (pd.Timestamp(now.date()) - pd.DateOffset(months=max(WINDOW_MONTHS), days=7)).date()
-        closes = query_yahoo_prices(tickers + pairs, start=start, columns=['close'])
+        stored = query_yahoo_prices(tickers + pairs, start=start, columns=PRICE_COLUMNS)
         today = pd.Timestamp(now.date())
-        earlier = {t: s[s.index < today] for t, s in ((t, _closes_of(closes, t)) for t in tickers + pairs)}
+        histories = {t: h[h.index < today] for t, h in ((t, history_of(stored, t)) for t in tickers + pairs)}
+        earlier = {t: adjusted_close(h) for t, h in histories.items()}  # closes adjusted for distributions
         fresh = {t for t, s in earlier.items() if not s.empty and s.index[-1] >= today - MAX_CLOSE_AGE}
         received, stale = 0, []
         for ticker, currency in entries:
@@ -256,11 +259,9 @@ class AlertMonitor:
             in_currency = price * live_factor * rate  # the live price, in its own currency (live_currencies)
             found = breaches(ticker, series, in_currency, price_at.to_pydatetime(), currency)
             if found:  # checked again with the days Yahoo's daily bars miss (one of them may hold the extreme)
-                gaps = self._missing_closes(ticker, earlier[ticker], start, now)
-                stored = earlier[ticker].dropna()
-                gaps = gaps[~gaps.index.isin(stored.index)]  # only days without a stored close
-                if not gaps.empty:
-                    filled = pd.concat([stored, gaps]).sort_index()
+                gaps = self._missing_closes(ticker, histories[ticker], start, now)
+                if not gaps.empty:  # their closes and distributions, the stored ones kept where they have none
+                    filled = adjusted_close(gaps.combine_first(histories[ticker]))
                     series = converted_closes(filled, factor, rates)
                     found = breaches(ticker, series, in_currency, price_at.to_pydatetime(), currency)
             for breach in found:
@@ -271,7 +272,7 @@ class AlertMonitor:
         self.status = replace(self.status, last_poll=now, prices=received, stale=tuple(stale))
         return None
 
-    def _missing_closes(self, ticker: str, closes: pd.Series, start: date, now: datetime) -> pd.Series:
+    def _missing_closes(self, ticker: str, history: pd.DataFrame, start: date, now: datetime) -> pd.DataFrame:
         """The closes missing from the stored ones of a listing (see missing_closes), looked up again after
         GAPS_KEPT (Yahoo may publish a close meanwhile); none if the lookup fails (logged; tried again at the next
         poll).
@@ -279,10 +280,10 @@ class AlertMonitor:
         looked_up = self._gaps.get(ticker)
         if looked_up is None or looked_up[0].date() != now.date() or now - looked_up[0] >= GAPS_KEPT:
             try:
-                self._gaps[ticker] = (now, self._missing(ticker, closes, start))
+                self._gaps[ticker] = (now, self._missing(ticker, history, start))
             except Exception as e:
                 logger.warning('Price alerts: missing closes of %s not checked: %s', ticker, e)
-                return pd.Series(dtype=float)
+                return pd.DataFrame(columns=PRICE_COLUMNS)
         return self._gaps[ticker][1]
 
     @staticmethod
@@ -311,10 +312,6 @@ class AlertMonitor:
                 return hide_secrets(f'Alerts not sent: {e}')
             mark_price_alert_sent(breach, sent_at=self._now().replace(tzinfo=None))
         return None
-
-
-def _closes_of(closes: pd.DataFrame, ticker: str) -> pd.Series:
-    return closes.loc[closes['ticker'] == ticker].set_index('date')['close'].dropna()
 
 
 def _market_time(at) -> pd.Timestamp:

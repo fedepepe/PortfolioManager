@@ -7,7 +7,7 @@ from datetime import date
 
 import pandas as pd
 
-from portfolio_manager.alerts.currency import conversion, converted_closes, needed_pairs
+from portfolio_manager.alerts.currency import PRICE_COLUMNS, adjusted_closes, conversion, converted_closes, needed_pairs
 from portfolio_manager.alerts.rules import WINDOW_MONTHS, window_extremes
 from portfolio_manager.backtest.workflows import load_backtest_data
 from portfolio_manager.brokers.base import broker_adapter
@@ -52,8 +52,9 @@ def watch_listing(ticker: str, currency: str | None = None) -> str | None:
 
 def watchlist_bands(day: date) -> pd.DataFrame:
     """One row per entry of the watchlist (listing and currency of its alerts): name, the listing's currency, the last
-    close before the day and its date, and the lowest and highest close of each window before the day, all in the
-    currency of the alerts (empty where the history is shorter than the window).
+    close before the day and its date, and the lowest and highest close of each window before the day, adjusted for
+    distributions (see alerts.currency.adjusted_closes; the last close is the actual one), all in the currency of the
+    alerts (empty where the history is shorter than the window).
     """
     entries = query_watchlist()
     columns = ['ticker', 'currency', 'name', 'listing_currency', 'last_close', 'last_day']
@@ -65,11 +66,11 @@ def watchlist_bands(day: date) -> pd.DataFrame:
     conversions = {(t, c): conversion(currencies[t], c) for t, c in entries if t in currencies}
     pairs = sorted({pair for pair, _ in conversions.values() if pair is not None})
     start = (pd.Timestamp(day) - pd.DateOffset(months=max(WINDOW_MONTHS), days=7)).date()
-    closes = query_yahoo_prices(tickers + pairs, start=start, columns=['close'])
+    closes = query_yahoo_prices(tickers + pairs, start=start, columns=PRICE_COLUMNS)
     info = query_yahoo_instruments(tickers)
     rows = []
     for ticker, currency in entries:
-        series = closes.loc[closes['ticker'] == ticker].set_index('date')['close'].dropna()
+        series = adjusted_closes(closes[closes['date'] < pd.Timestamp(day)], ticker)  # adjusted up to the day before
         if (ticker, currency) in conversions:
             pair, factor = conversions[(ticker, currency)]
             rates = closes.loc[closes['ticker'] == pair].set_index('date')['close'] if pair is not None else None

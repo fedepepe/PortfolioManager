@@ -9,8 +9,24 @@ daily history comes from its USD line but whose intraday prices from its CHF lin
 
 import pandas as pd
 
-from portfolio_manager.market_data.history import listing_currencies, major_currency
+from portfolio_manager.market_data.history import adjusted_close, listing_currencies, major_currency
 from portfolio_manager.storage.queries import query_watchlist, query_yahoo_instruments
+
+# the stored columns the alerts need: the closes and the distributions, for the closes adjusted for distributions
+PRICE_COLUMNS = ['close', 'dividend', 'capital_gain']
+
+
+def history_of(prices: pd.DataFrame, ticker: str) -> pd.DataFrame:
+    """The daily history of a listing (PRICE_COLUMNS by date) in stored prices (query_yahoo_prices rows)."""
+    return prices.loc[prices['ticker'] == ticker].set_index('date').reindex(columns=PRICE_COLUMNS)
+
+
+def adjusted_closes(prices: pd.DataFrame, ticker: str) -> pd.Series:
+    """The closes of a listing adjusted for distributions (market_data.history.adjusted_close: the earlier closes
+    scaled down by each distribution, so that a fund paying them is compared with its past on equal terms), by date;
+    the same as its closes without distributions (accumulating funds, exchange rates).
+    """
+    return adjusted_close(history_of(prices, ticker))
 
 
 def fx_ticker(currency: str, target: str) -> str:

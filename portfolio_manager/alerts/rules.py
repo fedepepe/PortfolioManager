@@ -1,5 +1,5 @@
 """The rule of the price alerts: a price at or below the lowest close, or at or above the highest close, of the last
-months before its day.
+months before its day; the closes are adjusted for distributions (alerts.currency.adjusted_closes).
 """
 
 from dataclasses import dataclass

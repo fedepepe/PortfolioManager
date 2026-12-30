@@ -186,7 +186,8 @@ python tasks.py taa-research                       # backtest and test the TAA s
 
 The Alerts page holds the watchlist and the on/off switch of the price alerts: a Telegram message when the live price of
 a listing is at or below its lowest close, or at or above its highest close, of the last 3, 6 or 12 months (the closes
-before today; its setup steps are on the page). Before an alert, the check is made again with the closes missing
+before today, adjusted for distributions: the earlier closes are scaled down by each distribution, so that a fund paying
+them is compared with its past on equal terms; its setup steps are on the page). Before an alert, the check is made again with the closes missing
 from the stored ones: the official closes Yahoo published since the last update (European ones are sometimes published
 after the opening), then, for the days Yahoo's daily bars still miss, the last price of their hourly bars; they are
 used for the check only (the database keeps the official closes only). Each entry

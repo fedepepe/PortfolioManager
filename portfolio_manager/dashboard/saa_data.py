@@ -28,7 +28,7 @@ from portfolio_manager.config.allocations import (
     percent_text,
 )
 from portfolio_manager.config.settings import DATA_DIR
-from portfolio_manager.storage.files import to_file_name
+from portfolio_manager.storage.files import remove_file, to_file_name
 from portfolio_manager.storage.queries import query_first_close_dates
 from portfolio_manager.storage.tables import derived_folder, has_tables, load_attributes, load_tables, save_tables
 from portfolio_manager.utils.locks import key_lock
@@ -232,7 +232,7 @@ def delete_saved_backtest(account: Account, allocation_name: str) -> list[str]:
             shutil.rmtree(path)
             removed.append(path)
         elif os.path.isfile(path):
-            os.remove(path)
+            remove_file(path)  # the Excel copy, saved read-only
             removed.append(path)
     if removed:
         logger.info('Saved backtest of %s removed: %s', allocation_name, ', '.join(removed))

@@ -1,10 +1,14 @@
 """Adjusted prices of the portfolio and benchmark instruments, from the Yahoo Finance history stored in the database.
 
 Online, the listing of each instrument is searched once and its history brought up to date (new days only); offline,
-or if a download fails, the stored history is used.
+or if a download fails, the stored history is used. During an update (yahoo_prices_ahead), the stored listings are
+brought up to date from its start, while the broker's records download.
 """
 
 import logging
+from collections.abc import Iterator
+from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import contextmanager
 from typing import NamedTuple
 
 import pandas as pd
@@ -27,6 +31,44 @@ from portfolio_manager.storage.queries import (
 )
 
 logger = logging.getLogger(__name__)
+
+_ahead: dict[str, Future] = {}  # by account: the stored listings brought up to date during its update
+
+
+@contextmanager
+def yahoo_prices_ahead(account: Account, benchmark_tickers: list[str]) -> Iterator[None]:
+    """Within it (an update of the account), the stored Yahoo listings of its products and of its benchmark are
+    brought up to date in the background from the start, while the broker's records download; get_portfolio_adj_prices
+    and get_benchmark_adj_prices wait for them instead of downloading them again. Ends once they are done.
+    """
+    with ThreadPoolExecutor(max_workers=1, thread_name_prefix='yahoo-ahead') as executor:
+        _ahead[account.name] = executor.submit(_refresh_stored_listings, account, benchmark_tickers)
+        try:
+            yield
+        finally:
+            _ahead.pop(account.name, None)
+
+
+def _refresh_stored_listings(account: Account, benchmark_tickers: list[str]) -> dict[str, str]:
+    # the stored listings of the products of an account and of its benchmark brought up to date (see refresh_histories)
+    if not is_yahoo_reachable():
+        return {}
+    products = query_degiro_yahoo_map(load_portfolio_products(account)['id'].to_list()).values()
+    return refresh_histories(sorted(set(products) | set(benchmark_tickers)))
+
+
+def _bring_up_to_date(account: Account, tickers: list[str]) -> list[str]:
+    """Bring stored listings up to date (see refresh_histories), unless done ahead in the update of the account (see
+    yahoo_prices_ahead; when that failed, logged, they are brought up to date now); what was done for each.
+    """
+    ahead = {}
+    if (future := _ahead.get(account.name)) is not None:
+        try:
+            ahead = future.result()
+        except Exception as e:
+            logger.warning('Yahoo Finance prices of %s not brought up to date ahead: %s', account.name, e)
+    done = refresh_histories([ticker for ticker in tickers if ticker not in ahead])
+    return [ahead[ticker] if ticker in ahead else done[ticker] for ticker in tickers]
 
 
 class AdjPrices(NamedTuple):
@@ -69,7 +111,7 @@ def get_portfolio_adj_prices(account: Account) -> AdjPrices:
                 _store_new_listing(listing.ticker)
                 ticker_by_product[product.id] = listing.ticker
                 stored.add(listing.ticker)
-        results += refresh_histories(sorted(set(ticker_by_product.values()) - stored)).values()
+        results += _bring_up_to_date(account, sorted(set(ticker_by_product.values()) - stored))
 
     base_df = stored_adjusted_prices(account, sorted(set(ticker_by_product.values())))
     prices = pd.DataFrame({p: base_df[t] for p, t in ticker_by_product.items() if t in base_df.columns})
@@ -109,7 +151,7 @@ def get_benchmark_adj_prices(account: Account, benchmark: Benchmark) -> pd.DataF
             to_refresh.append(ticker)
         if ticker is not None:
             tickers[component.label] = ticker
-    refresh_histories(list(dict.fromkeys(to_refresh)))
+    _bring_up_to_date(account, list(dict.fromkeys(to_refresh)))
     if found:
         save_benchmark_tickers(account.name, found)
     base_df = stored_adjusted_prices(account, sorted(set(tickers.values())))

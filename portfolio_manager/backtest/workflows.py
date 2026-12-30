@@ -8,7 +8,7 @@ from dataclasses import asdict
 import pandas as pd
 
 from portfolio_manager.analytics.performance import compute_portfolio_performance
-from portfolio_manager.backtest.adjusted_prices import get_benchmark_adj_prices
+from portfolio_manager.backtest.adjusted_prices import get_benchmark_adj_prices, yahoo_prices_ahead
 from portfolio_manager.backtest.engine import backtest_portfolio
 from portfolio_manager.backtest.portfolio import PortfolioBacktestData
 from portfolio_manager.brokers.base import broker_adapter
@@ -290,10 +290,21 @@ def refresh_benchmark(account: Account) -> PortfolioBacktestData:
 
 
 def refresh_account(account: Account):
-    """Fetch new data from the broker, then recompute and save backtest and performance of portfolio and benchmark."""
-    account = update_data(account=account)
-    hist_portfolio_data = backtest_portfolio_account(account=account)
-    hist_benchmark_data = backtest_portfolio_benchmark(account=account, index=hist_portfolio_data.nav.index)
+    """Fetch new data from the broker, then recompute and save backtest and performance of portfolio and benchmark.
+    The stored Yahoo prices are brought up to date meanwhile (see yahoo_prices_ahead).
+    """
+    with yahoo_prices_ahead(account, _benchmark_tickers(account)):
+        account = update_data(account=account)
+        hist_portfolio_data = backtest_portfolio_account(account=account)
+        hist_benchmark_data = backtest_portfolio_benchmark(account=account, index=hist_portfolio_data.nav.index)
     compute_portfolio_performance(
         account=account, hist_portfolio_data=hist_portfolio_data, hist_benchmark_data=hist_benchmark_data
     )
+
+
+def _benchmark_tickers(account: Account) -> list[str]:
+    # the stored listings of the benchmark of an account (none without a benchmark, e.g. before its first update)
+    try:
+        return [c.ticker for c in account_benchmark(account).components if c.ticker is not None]
+    except ValueError:
+        return []

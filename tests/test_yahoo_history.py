@@ -929,3 +929,40 @@ def test_a_reachable_yahoo_is_not_checked_again_for_a_minute(monkeypatch):
     assert not yahoo.is_yahoo_reachable()
     monkeypatch.setattr(yahoo.requests, 'head', lambda url, timeout: checks.append(url))
     assert yahoo.is_yahoo_reachable()  # an unreachable answer is not reused
+
+
+def test_the_stored_listings_are_brought_up_to_date_ahead_while_the_broker_downloads(yahoo, monkeypatch, caplog):
+    monkeypatch.setattr(adjusted_prices, 'is_yahoo_reachable', lambda: True)
+    account = add_account('Portfolio CHF', Brokers.DEGIRO, currency='CHF')
+    benchmark = Benchmark([BenchmarkComponent('IWDC', 'IWDC.SW', 1.0)])
+    sql.save_benchmark(account.name, benchmark)
+    yahoo.quotes['IWDC.SW'] = [{'symbol': 'IWDC.SW'}]
+    yahoo.histories['IWDC.SW'] = yahoo_frame([94.0, 95.0])
+    yahoo.info['IWDC.SW'] = {'currency': 'CHF'}
+    adjusted_prices.get_benchmark_adj_prices(account, benchmark)  # its listing found and stored
+    saved = sql.query_benchmark(account.name)
+    yahoo.histories['IWDC.SW'] = yahoo_frame([94.0, 95.0, 96.0])
+    yahoo.downloads.clear()
+    with adjusted_prices.yahoo_prices_ahead(account, ['IWDC.SW']):
+        # the broker's records download meanwhile; then the benchmark prices: not downloaded again
+        prices = adjusted_prices.get_benchmark_adj_prices(account, saved)
+    assert [ticker for ticker, _ in yahoo.downloads] == ['IWDC.SW']  # once, ahead
+    assert prices['IWDC'].tolist() == [94.0, 95.0, 96.0]
+    # failed ahead: brought up to date as usual
+    monkeypatch.setattr(adjusted_prices, 'refresh_histories', _failing_ahead(adjusted_prices.refresh_histories))
+    yahoo.histories['IWDC.SW'] = yahoo_frame([94.0, 95.0, 96.0, 97.0])
+    with adjusted_prices.yahoo_prices_ahead(account, ['IWDC.SW']):
+        prices = adjusted_prices.get_benchmark_adj_prices(account, saved)
+    assert prices['IWDC'].tolist() == [94.0, 95.0, 96.0, 97.0]
+    assert 'not brought up to date ahead' in caplog.text
+    assert adjusted_prices._ahead == {}  # nothing left after the update
+
+
+def _failing_ahead(refresh):
+    # refresh_histories failing in the thread bringing the listings up to date ahead only
+    def checked(tickers):
+        if threading.current_thread().name.startswith('yahoo-ahead'):
+            raise ConnectionError('no answer')
+        return refresh(tickers)
+
+    return checked

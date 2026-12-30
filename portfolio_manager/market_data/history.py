@@ -35,6 +35,10 @@ logger = logging.getLogger(__name__)
 
 HISTORY_PERIOD = '10y'  # history downloaded for a new listing
 OVERLAP_DAYS = 10  # stored days downloaded again (checked, and completed when Yahoo publishes a day late)
+# Yahoo's daily bars miss some trading days (no row, or an empty close: e.g. 18 and 29 Dec 2026 for the European
+# listings) that its hourly bars have (kept this long): the price alerts check them (missing_days), never stored (the
+# database holds the official closes only)
+HOURLY_DAYS = 729
 # Yahoo columns of the history and of the information, and their names in the database
 HISTORY_COLUMNS = {
     'Open': 'open',
@@ -115,6 +119,49 @@ def download_history(ticker: str, start: date | None = None, before: date | None
     return df
 
 
+def hourly_days(ticker: str, start: date, before: date | None = None) -> pd.DataFrame:
+    """Daily bars made of Yahoo's hourly bars of a listing (YAHOO_PRICE_COLUMNS by date of the exchange: the first
+    open, the highest high, the lowest low, the last close, the volumes summed; no corporate actions), from a day (at
+    most HOURLY_DAYS ago) to the day before another (today if None); only weekdays with a price.
+    """
+    start = max(start, date.today() - timedelta(days=HOURLY_DAYS))
+    df = yf.Ticker(ticker).history(interval='60m', start=start, auto_adjust=False, actions=False)
+    if df.empty or 'Close' not in df:
+        return pd.DataFrame(columns=YAHOO_PRICE_COLUMNS, index=pd.DatetimeIndex([]))
+    df = df[df['Close'].notna()]
+    index = pd.DatetimeIndex(df.index)
+    days = (index.tz_localize(None) if index.tz is not None else index).normalize()  # the exchange's day
+    bars = df.groupby(days).agg(
+        open=('Open', 'first'),
+        high=('High', 'max'),
+        low=('Low', 'min'),
+        close=('Close', 'last'),
+        volume=('Volume', 'sum'),
+    )
+    bars = bars[(bars.index.dayofweek < 5) & (bars.index < pd.Timestamp(before or date.today()))]
+    return bars.reindex(columns=YAHOO_PRICE_COLUMNS)
+
+
+def fills_gaps(ticker: str) -> bool:
+    """Whether the days missing from the daily bars of a listing can be taken from its hourly bars: not for exchange
+    rates (traded around the clock) nor for listings whose hourly bars are in another currency than their daily ones
+    (a currency fix, e.g. VDET.SW).
+    """
+    return not ticker.endswith('=X') and query_currency_fixes([ticker]).empty
+
+
+def missing_days(ticker: str, daily: pd.DataFrame, start: date, before: date | None = None) -> pd.DataFrame:
+    """The days from start to the day before another (today if None) on which the listing traded (its hourly bars, see
+    hourly_days) but which have no close in its daily bars (daily: YAHOO_PRICE_COLUMNS by date); empty if fills_gaps
+    is False. For the checks of the price alerts only: intraday prices, never stored.
+    """
+    if not fills_gaps(ticker):
+        return pd.DataFrame(columns=YAHOO_PRICE_COLUMNS, index=pd.DatetimeIndex([]))
+    hourly = hourly_days(ticker, start, before)
+    with_close = daily.index[daily['close'].notna()] if 'close' in daily else pd.DatetimeIndex([])
+    return hourly[~hourly.index.isin(with_close)]
+
+
 def stored_history(ticker: str, start: date | None = None) -> pd.DataFrame:
     """Stored daily history of a listing (YAHOO_PRICE_COLUMNS by date)."""
     return query_yahoo_prices([ticker], start=start).set_index('date').drop(columns='ticker')
@@ -134,7 +181,8 @@ def changed_days(stored: pd.DataFrame, new: pd.DataFrame) -> pd.DatetimeIndex:
 def refresh_history(ticker: str, full: bool = False) -> str:
     """Bring the stored history of a listing up to date: the new days (and the last stored ones, to check them); the
     whole history if none is stored, if full, or if Yahoo changed stored days. Returns what was done: 'new',
-    'updated', 'replaced' or 'not found' (the stored history is kept when Yahoo returns nothing).
+    'updated', 'replaced' or 'not found' (the stored history is kept when Yahoo returns nothing). Only Yahoo's daily
+    bars are stored, never intraday prices.
     """
     instrument_id = upsert_yahoo_instrument(ticker)
     last = query_yahoo_last_date(instrument_id)

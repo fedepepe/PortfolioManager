@@ -44,7 +44,10 @@ def yahoo_frame(closes, dividends=None, days=DAYS) -> pd.DataFrame:
 def yahoo(temp_db, monkeypatch):
     # a fake Yahoo Finance: histories, search results and information by ticker
     # lost: tickers whose next answers get lost (count), as Yahoo answers "no timezone"
-    source = SimpleNamespace(histories={}, quotes={}, info={}, isins={}, downloads=[], failing=set(), lost=Counter())
+    # hourly: hourly bars by ticker (interval 60m)
+    source = SimpleNamespace(
+        histories={}, hourly={}, quotes={}, info={}, isins={}, downloads=[], failing=set(), lost=Counter()
+    )
 
     class Ticker:
         def __init__(self, ticker):
@@ -67,6 +70,9 @@ def yahoo(temp_db, monkeypatch):
             if raise_errors and (source.lost[self.ticker] > 0 or not known):
                 source.lost[self.ticker] -= 1
                 raise YFTzMissingError(self.ticker)
+            if interval == '60m':
+                df = source.hourly.get(self.ticker, yahoo_frame([]))
+                return df if start is None else df[df.index.tz_localize(None) >= pd.Timestamp(start)]
             df = source.histories.get(self.ticker, yahoo_frame([]))
             days = df.index.tz_localize(None)
             if start is not None:
@@ -818,3 +824,37 @@ def test_database_of_version_5_gets_the_isin_of_its_products(tmp_path, monkeypat
     searches = sql.query_listing_searches().set_index('product_id')
     assert searches['isin'].to_dict() == {1: 'IE00B4L5Y983', 2: None}
     assert sql.query_degiro_yahoo_map() == {1: 'EUNL.DE'}
+
+
+def hourly_frame(bars: dict[str, float]) -> pd.DataFrame:
+    # hourly bars as yfinance returns them: times of the exchange, by "YYYY-MM-DD HH:MM"
+    index = pd.DatetimeIndex(list(bars)).tz_localize('Europe/Zurich')
+    closes = np.asarray(list(bars.values()), dtype=float)
+    return pd.DataFrame({'Open': closes, 'High': closes + 0.5, 'Low': closes - 0.5, 'Close': closes, 'Volume': 10.0},
+                        index=index)  # fmt: skip
+
+
+def test_the_days_missing_from_the_daily_bars_are_found_in_the_hourly_ones_but_never_stored(yahoo):
+    # Yahoo's daily bars miss a trading day (no row) and have an empty close on another; its hourly bars have both
+    daily = yahoo_frame([10.0, 11.0, 12.0, 13.0, 14.0, 15.0])
+    daily = daily.drop(index=daily.index[2])  # DAYS[2] missing
+    daily.loc[daily.index[3], 'Close'] = np.nan  # DAYS[4] empty
+    hourly = hourly_frame({
+        '2026-01-07 09:00': 11.8, '2026-01-07 16:00': 12.2,  # DAYS[2]: its last price
+        '2026-01-09 10:00': 14.1, '2026-01-09 17:00': 14.3,  # DAYS[4]
+        '2026-01-08 09:00': 99.0,  # a day the daily bars have: not missing
+        '2026-01-10 12:00': 50.0,  # a Saturday: not a trading day
+    })  # fmt: skip
+    for ticker in ('W.SW', 'C.SW'):
+        yahoo.histories[ticker], yahoo.hourly[ticker] = daily, hourly
+        yahoo.info[ticker] = {'currency': 'CHF'}
+    sql.add_to_watchlist('W.SW', 'CHF')
+    history.refresh_history('W.SW')
+    stored = history.stored_history('W.SW')
+    assert stored['close'].dropna().index.tolist() == DAYS[[0, 1, 3, 5]].tolist()  # official closes only
+    missing = history.missing_days('W.SW', stored, DAYS[0].date())
+    assert missing.index.tolist() == DAYS[[2, 4]].tolist() and missing['close'].tolist() == [12.2, 14.3]
+    assert missing.loc[DAYS[2], ['open', 'high', 'low', 'volume']].tolist() == [11.8, 12.7, 11.3, 20.0]
+    sql.save_currency_fix('C.SW', 'CHF', 'USD', 0.0, 1)  # hourly bars in another currency than the daily ones
+    assert history.missing_days('C.SW', stored, DAYS[0].date()).empty
+    assert history.missing_days('EURCHF=X', stored, DAYS[0].date()).empty  # rates: traded around the clock

@@ -15,7 +15,7 @@ import os
 import time as clock
 from collections.abc import Callable
 from dataclasses import dataclass, replace
-from datetime import datetime, time, timedelta
+from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 import pandas as pd
@@ -24,7 +24,7 @@ from portfolio_manager.alerts.currency import conversion, converted_closes, live
 from portfolio_manager.alerts.rules import WINDOW_MONTHS, AlertKind, Breach, breaches
 from portfolio_manager.alerts.telegram import send_message
 from portfolio_manager.config.settings import DATA_DIR
-from portfolio_manager.market_data.history import listing_currencies
+from portfolio_manager.market_data.history import download_history, listing_currencies, missing_days
 from portfolio_manager.market_data.yahoo import latest_prices
 from portfolio_manager.storage.queries import (
     mark_price_alert_sent,
@@ -48,6 +48,7 @@ MARKET_CLOSE = time(17, 30)
 POLL_EVERY = timedelta(minutes=5)
 # the scheduled task wakes the computer this long before the opening, and the monitor keeps it awake from then (a
 # computer woken by a timer and left alone sleeps again within minutes)
+GAPS_KEPT = timedelta(hours=1)  # the closes missing from the stored ones are looked up again after this
 WAKE_BEFORE = timedelta(minutes=10)
 SWITCH_CHECK = timedelta(minutes=1)  # between two looks at the switch (and two records of the status)
 # a listing whose last stored close is older is not checked (its windows would miss recent closes); a week covers
@@ -113,9 +114,32 @@ class MonitorStatus:
     last_error: str | None = None  # of the last poll or sending (None: they succeeded)
 
 
+def missing_closes(ticker: str, closes: pd.Series, start: date) -> pd.Series:
+    """The closes of the days since start missing from the stored ones of a listing (closes), by date, for the check
+    of a breach only (kept in memory, never stored): the official closes Yahoo published since the last update of the
+    stored history (its daily bars downloaded again: e.g. those of the European listings, some days published after
+    the opening), then, for the trading days still without a close in Yahoo's daily bars, the last price of their
+    hourly bars (market_data.history.missing_days).
+    """
+    stored = closes.dropna()
+    official = download_history(ticker, start=start)['close'].dropna()
+    official = official[~official.index.isin(stored.index)]
+    known = pd.concat([stored, official]).sort_index()
+    hourly = missing_days(ticker, known.to_frame('close'), start)['close']
+    if not official.empty or not hourly.empty:
+        logger.info(
+            'Price alerts: %s checked with the closes published since the last update (%s) and the last hourly prices '
+            "of the days without a close in Yahoo's daily bars (%s)",
+            ticker,
+            ', '.join(f'{d:%d %b}' for d in official.index) or 'none',
+            ', '.join(f'{d:%d %b}' for d in hourly.index) or 'none',
+        )
+    return pd.concat([official, hourly]).sort_index().astype(float)
+
+
 class AlertMonitor:
-    """Polls the watchlist (see the module); the clock, the prices, the sending and the keep-awake function can be
-    replaced (tests).
+    """Polls the watchlist (see the module); the clock, the prices, the closes missing from the stored ones, the
+    sending and the keep-awake function can be replaced (tests).
     """
 
     def __init__(
@@ -124,9 +148,11 @@ class AlertMonitor:
         prices: Callable[[list[str]], dict] = latest_prices,
         notify: Callable[[str], None] = send_message,
         awake: Callable[[bool], bool] = keep_awake,
+        missing: Callable[[str, pd.Series, date], pd.Series] = missing_closes,
     ):
-        self._now, self._prices, self._notify, self._awake = now, prices, notify, awake
+        self._now, self._prices, self._notify, self._awake, self._missing = now, prices, notify, awake, missing
         self._keeping_awake = False
+        self._gaps: dict[str, tuple[datetime, pd.Series]] = {}  # the missing closes of a listing, when looked up
         self.status = MonitorStatus()
 
     def run(self, passes: int | None = None):
@@ -225,15 +251,39 @@ class AlertMonitor:
             if ticker not in fresh or (pair is not None and pair not in fresh) or rate is None:
                 stale.append(f'{ticker} ({currency})')
                 continue
-            series = converted_closes(earlier[ticker], factor, earlier[pair] if pair is not None else None)
+            rates = earlier[pair] if pair is not None else None
+            series = converted_closes(earlier[ticker], factor, rates)
             in_currency = price * live_factor * rate  # the live price, in its own currency (live_currencies)
-            for breach in breaches(ticker, series, in_currency, price_at.to_pydatetime(), currency):
+            found = breaches(ticker, series, in_currency, price_at.to_pydatetime(), currency)
+            if found:  # checked again with the days Yahoo's daily bars miss (one of them may hold the extreme)
+                gaps = self._missing_closes(ticker, earlier[ticker], start, now)
+                stored = earlier[ticker].dropna()
+                gaps = gaps[~gaps.index.isin(stored.index)]  # only days without a stored close
+                if not gaps.empty:
+                    filled = pd.concat([stored, gaps]).sort_index()
+                    series = converted_closes(filled, factor, rates)
+                    found = breaches(ticker, series, in_currency, price_at.to_pydatetime(), currency)
+            for breach in found:
                 if live_pair is not None or live_factor != 1.0:
                     breach = replace(breach, listing_price=float(price), listing_currency=live_in[ticker])
                 if save_price_alert(breach, detected_at=now.replace(tzinfo=None)):
                     logger.info('Price alert: %s', alert_message(breach).replace('\n', ', '))
         self.status = replace(self.status, last_poll=now, prices=received, stale=tuple(stale))
         return None
+
+    def _missing_closes(self, ticker: str, closes: pd.Series, start: date, now: datetime) -> pd.Series:
+        """The closes missing from the stored ones of a listing (see missing_closes), looked up again after
+        GAPS_KEPT (Yahoo may publish a close meanwhile); none if the lookup fails (logged; tried again at the next
+        poll).
+        """
+        looked_up = self._gaps.get(ticker)
+        if looked_up is None or looked_up[0].date() != now.date() or now - looked_up[0] >= GAPS_KEPT:
+            try:
+                self._gaps[ticker] = (now, self._missing(ticker, closes, start))
+            except Exception as e:
+                logger.warning('Price alerts: missing closes of %s not checked: %s', ticker, e)
+                return pd.Series(dtype=float)
+        return self._gaps[ticker][1]
 
     @staticmethod
     def _rate(pair: str | None, prices: dict, earlier: dict, fresh: set, now: datetime) -> float | None:

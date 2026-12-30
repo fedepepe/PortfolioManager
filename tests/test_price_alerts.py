@@ -7,10 +7,12 @@ import pandas as pd
 import pytest
 import requests
 
+import portfolio_manager.alerts.monitor as monitor_module
 import portfolio_manager.alerts.telegram as telegram
 import portfolio_manager.storage.queries as sql
 from portfolio_manager.alerts.logon_task import install_script, quoted
 from portfolio_manager.alerts.monitor import (
+    GAPS_KEPT,
     MARKET_TIME_ZONE,
     POLL_EVERY,
     RUNNING_TIMEOUT,
@@ -18,6 +20,7 @@ from portfolio_manager.alerts.monitor import (
     AlertMonitor,
     alert_message,
     market_open,
+    missing_closes,
     monitor_running,
     next_opening,
 )
@@ -118,6 +121,8 @@ class Fakes:
         self.sent: list[str] = []
         self.awake: list[bool] = []
         self.send_error: Exception | None = None
+        self.missing: dict[str, pd.Series] = {}  # closes missing from Yahoo's daily bars, by listing
+        self.missing_asked: list[str] = []
 
     def notify(self, text: str):
         if self.send_error is not None:
@@ -130,8 +135,16 @@ class Fakes:
 
     def monitor(self) -> AlertMonitor:
         return AlertMonitor(
-            now=lambda: self.now, prices=lambda tickers: self.prices, notify=self.notify, awake=self.keep_awake
+            now=lambda: self.now,
+            prices=lambda tickers: self.prices,
+            notify=self.notify,
+            awake=self.keep_awake,
+            missing=self.missing_closes,
         )
+
+    def missing_closes(self, ticker: str, closes: pd.Series, start) -> pd.Series:
+        self.missing_asked.append(ticker)
+        return self.missing.get(ticker, pd.Series(dtype=float))
 
 
 def store_closes(ticker: str, series: pd.Series, name: str = 'Test fund', currency: str = 'USD'):
@@ -685,3 +698,53 @@ def test_the_computer_is_kept_awake_from_before_the_opening_but_checked_from_the
     fakes.now = at('2026-06-16', 8) + timedelta(minutes=55)
     monitor.step()  # switched off: the computer may sleep again after the wake
     assert fakes.awake == [True, False]
+
+
+def test_a_breach_is_checked_again_with_the_closes_missing_from_yahoo(temp_db):
+    # CHDIV.SW on 30 Dec 2026: above the highest stored close, not above the close of 29 Dec, missing from Yahoo's
+    # daily bars
+    gap = pd.Timestamp('2026-06-12')  # a trading day missing from the stored closes
+    store_closes('H', closes({'2026-03-16': 105.0}).drop(index=gap))
+    store_closes('L', closes({'2026-03-16': 105.0}).drop(index=gap))
+    sql.add_to_watchlist('H', 'USD')
+    sql.add_to_watchlist('L', 'USD')
+    sql.save_alert_monitor_on(True)
+    fakes = Fakes(at('2026-06-15', 10))
+    monitor = fakes.monitor()
+    fakes.missing = {'H': pd.Series({gap: 107.0}), 'L': pd.Series({gap: 101.0})}
+    time = pd.Timestamp('2026-06-15 09:55', tz=MARKET_TIME_ZONE)
+    fakes.prices = {'H': (106.0, time), 'L': (106.0, time)}
+    monitor.step()
+    assert [b.ticker for b, _ in sql.query_price_alerts()] == ['L']  # H: 107 on the missing day, not a high
+    assert sorted(fakes.missing_asked) == ['H', 'L']
+    fakes.now += POLL_EVERY
+    monitor.step()  # the closes looked up are reused for a while
+    assert sorted(fakes.missing_asked) == ['H', 'L']
+    fakes.now += GAPS_KEPT
+    monitor.step()  # then looked up again (Yahoo may have published a close meanwhile)
+    assert sorted(fakes.missing_asked) == ['H', 'H', 'L', 'L']
+    fakes.prices = {'H': (99.0, time), 'L': (99.0, time)}
+    fakes.now = at('2026-06-16', 10).replace(tzinfo=MARKET_TIME_ZONE)
+    monitor.step()  # no breach: no lookup
+    assert len(fakes.missing_asked) == 4
+
+
+def test_the_missing_closes_are_the_official_ones_first_then_the_last_hourly_prices(monkeypatch):
+    # stored: up to 26 Dec; Yahoo's daily bars: the 29 Dec close published since, 18 Dec never; its hourly bars: both
+    days = pd.bdate_range('2026-12-14', '2026-12-29')
+    stored = pd.Series(10.0, index=days[(days != '2026-12-18') & (days < '2026-12-29')])
+    official = pd.DataFrame(
+        {'close': [10.0, float('nan'), 12.5]}, index=pd.DatetimeIndex(['2026-12-17', '2026-12-18', '2026-12-29'])
+    )
+    hourly = pd.DataFrame({'close': [11.0, 12.9]}, index=pd.DatetimeIndex(['2026-12-18', '2026-12-29']))
+    asked = []
+
+    def hourly_missing(ticker, daily, start):
+        asked.append(daily.index.max())  # the official closes are known before the hourly bars are looked at
+        return hourly[~hourly.index.isin(daily['close'].dropna().index)]
+
+    monkeypatch.setattr(monitor_module, 'download_history', lambda ticker, start: official)
+    monkeypatch.setattr(monitor_module, 'missing_days', hourly_missing)
+    found = missing_closes('X', stored, days[0].date())
+    assert found.to_dict() == {pd.Timestamp('2026-12-18'): 11.0, pd.Timestamp('2026-12-29'): 12.5}  # not 12.9
+    assert asked == [pd.Timestamp('2026-12-29')]

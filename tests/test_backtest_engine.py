@@ -94,3 +94,14 @@ def test_account_replays_trades_dividends_and_deposits(prices):
     # the cumulative time-weighted return ignores deposits: the 500 deposit is not counted as a return
     growth = data.cum_time_weighted_return.add(1.0)
     assert growth.iloc[20] == pytest.approx(growth.iloc[19] * (data.nav.iloc[20] - 500.0) / data.nav.iloc[19])
+
+
+def test_the_cash_events_are_grouped_by_day_in_their_order():
+    from portfolio_manager.backtest.engine import _by_day
+
+    days = pd.to_datetime(['2026-12-28', '2026-12-29', '2026-12-28'])
+    events = pd.DataFrame({'day': days, 'currency': ['CHF', 'USD', 'EUR'], 'amount': [1.0, 2.0, 3.0]})
+    grouped = _by_day(events)
+    assert list(grouped) == [pd.Timestamp('2026-12-28'), pd.Timestamp('2026-12-29')]
+    assert grouped[pd.Timestamp('2026-12-28')]['currency'].tolist() == ['CHF', 'EUR']  # the order of the day kept
+    assert _by_day(None) == {} and _by_day(events.iloc[:0]) == {}

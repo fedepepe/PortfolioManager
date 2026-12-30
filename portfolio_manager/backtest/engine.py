@@ -126,6 +126,11 @@ def backtest_portfolio(
     rebalancing_dates = _rebalancing_dates(prices_df.index, freq_rebalancing)
     trade_dates = set(trades_df['day']) if trades_df is not None else set()
     records = _DailyRecords.empty(prices_df)
+    # the cash events of each day, grouped once (a day without events looks up nothing)
+    dividends_by_day, deposits_by_day, other_account_costs_by_day, interest_by_day, conversions_by_day = (
+        _by_day(events) for events in (dividends_df, deposits_df, other_account_costs_df, interest_df, conversions_df)
+    )
+    tickers = prices_df.columns.to_list()
 
     for t, date in enumerate(prices_df.index):
         current_prices = prices_df.iloc[t, :]
@@ -145,16 +150,16 @@ def backtest_portfolio(
         if rebalanced:
             records.txn_values[t, :] = portfolio.txn_values
             records.txn_costs[t, :] = portfolio.txn_costs
-        if dividends_df is not None:
-            records.dividends[t, :] += _add_dividends(portfolio, date, dividends_df, prices_df.columns.to_list())
-        if deposits_df is not None:
-            records.deposits[t] = _book_cash(portfolio, date, deposits_df)
-        if other_account_costs_df is not None:
-            records.other_account_costs[t] = _book_cash(portfolio, date, other_account_costs_df)
-        if interest_df is not None:
-            records.cash_result[t] = _book_cash(portfolio, date, interest_df)
-        if conversions_df is not None:
-            records.other_account_costs[t] += _book_conversions(portfolio, date, conversions_df)
+        if date in dividends_by_day:
+            records.dividends[t, :] += _add_dividends(portfolio, dividends_by_day[date], tickers)
+        if date in deposits_by_day:
+            records.deposits[t] = _book_cash(portfolio, deposits_by_day[date])
+        if date in other_account_costs_by_day:
+            records.other_account_costs[t] = _book_cash(portfolio, other_account_costs_by_day[date])
+        if date in interest_by_day:
+            records.cash_result[t] = _book_cash(portfolio, interest_by_day[date])
+        if date in conversions_by_day:
+            records.other_account_costs[t] += _book_conversions(portfolio, conversions_by_day[date])
         if foreign:
             records.cash_result[t] += portfolio.currency_result
             records.dividend_fx[t, :] = portfolio.dividend_fx
@@ -255,14 +260,16 @@ def _rebalance(
     return True
 
 
-def _add_dividends(
-    portfolio: PortfolioGeneric, date: pd.Timestamp, dividends_df: pd.DataFrame, tickers: list
-) -> np.ndarray:
-    """Credits the dividends paid on the date; returns them by instrument."""
+def _by_day(events: pd.DataFrame | None) -> dict[pd.Timestamp, pd.DataFrame]:
+    """The events of each day (their day column), in their order; none without events."""
+    if events is None or events.empty:
+        return {}
+    return {pd.Timestamp(day): day_events for day, day_events in events.groupby('day', sort=False)}
+
+
+def _add_dividends(portfolio: PortfolioGeneric, div_day: pd.DataFrame, tickers: list) -> np.ndarray:
+    """Credits the dividends paid on a day (its dividends); returns them by instrument."""
     dividends = np.zeros(len(tickers))
-    div_day = dividends_df.loc[dividends_df['day'] == date, :]
-    if div_day.empty:
-        return dividends
     for instrument, currency, amount, amount_base in zip(
         *(div_day[c] for c in ['instrument', 'currency', 'amount', 'amount_base']), strict=True
     ):
@@ -271,12 +278,11 @@ def _add_dividends(
     return dividends
 
 
-def _book_cash(portfolio: PortfolioGeneric, date: pd.Timestamp, cash_flows: pd.DataFrame) -> float:
-    """Adds the cash flows of the date (day, currency, amount, amount_base; negative: out of the account) to the cash
-    of their currency; returns the total of their base amounts (counted in the results: deposits, other account costs,
+def _book_cash(portfolio: PortfolioGeneric, day: pd.DataFrame) -> float:
+    """Adds the cash flows of a day (currency, amount, amount_base; negative: out of the account) to the cash of their
+    currency; returns the total of their base amounts (counted in the results: deposits, other account costs,
     interest).
     """
-    day = cash_flows.loc[cash_flows['day'] == date, :]
     for currency in day['currency'].unique():
         in_currency = day.loc[day['currency'] == currency, :]
         amount = in_currency['amount'].sum()
@@ -285,12 +291,11 @@ def _book_cash(portfolio: PortfolioGeneric, date: pd.Timestamp, cash_flows: pd.D
     return float(day['amount_base'].sum())
 
 
-def _book_conversions(portfolio: AccountPortfolio, date: pd.Timestamp, conversions: pd.DataFrame) -> float:
-    """Books the legs of the currency conversions of the date (by booking time, shared by the legs of a conversion);
+def _book_conversions(portfolio: AccountPortfolio, day: pd.DataFrame) -> float:
+    """Books the legs of the currency conversions of a day (by booking time, shared by the legs of a conversion);
     returns their costs (the sum of the legs' base amounts). The cost of a conversion selling the cash of dividends is
     a currency effect on them, in proportion.
     """
-    day = conversions.loc[conversions['day'] == date, :]
     for _, legs in day.groupby(level=0, sort=False):
         spent, sold = np.zeros(len(portfolio.tickers)), 0.0
         for currency, amount, amount_base in zip(legs['currency'], legs['amount'], legs['amount_base'], strict=True):

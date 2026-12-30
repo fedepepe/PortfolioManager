@@ -222,7 +222,8 @@ Results saved before the Parquet tables are converted with `python tasks.py conv
 from the Excel files).
 
 Each **Update** adds the Degiro downloads to the database: transactions, cash movements and prices already stored are
-kept even when Degiro no longer returns them (it returns ten years), and the product information is refreshed. A
+kept even when Degiro no longer returns them (it returns ten years), and the product information is refreshed. While
+an update runs, its current step is shown next to Update, and the duration of each step is written in the log. A
 backtest ends on the last day with the prices of all the products held, so a day that Degiro has only partly published
 is left out. Degiro downloads saved as Excel files before the database are imported with
 `python tasks.py import-degiro-excel`.

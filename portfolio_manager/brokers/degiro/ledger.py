@@ -14,6 +14,7 @@ from portfolio_manager.brokers.degiro.transactions import TxHistFields, load_acc
 from portfolio_manager.brokers.ledger import CASH_COLUMNS, TRADE_COLUMNS, AccountLedger, CashKind
 from portfolio_manager.config.accounts import Account
 from portfolio_manager.utils.dates import reset_time
+from portfolio_manager.utils.progress import report_step
 
 logger = logging.getLogger(__name__)
 
@@ -90,14 +91,16 @@ def degiro_ledger(account: Account) -> AccountLedger:
             _cash_events(conversions_df, CashKind.CONVERSION),
         ]
     )
+    report_step('Updating Yahoo Finance prices…')
+    # adjusted closing prices from Yahoo Finance (or the database when offline), labelled by product id
+    adjusted_prices = get_portfolio_adj_prices(account=account).prices
     return AccountLedger(
         trades=_trades(tx_hist_df, account.currency),
         cash=cash,
         instruments=products_df.loc[product_ids, ['symbol', 'currency']],
         prices=prices,
         fx_rates=fx_rates,
-        # adjusted closing prices from Yahoo Finance (or the database when offline), labelled by product id
-        adjusted_prices=get_portfolio_adj_prices(account=account).prices,
+        adjusted_prices=adjusted_prices,
         # the cash of every currency of the statement: a foreign dividend stays in its currency until Degiro converts
         # it (the trades settle in the base currency)
         cash_currencies=None,

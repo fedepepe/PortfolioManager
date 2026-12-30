@@ -10,6 +10,7 @@ from portfolio_manager.brokers.degiro.transactions import fetch_account_movement
 from portfolio_manager.brokers.ledger import AccountLedger
 from portfolio_manager.config.accounts import Account
 from portfolio_manager.storage.queries import query_account_product_ids, query_degiro_yahoo_map
+from portfolio_manager.utils.progress import report_step
 
 
 class DegiroAdapter:
@@ -21,12 +22,18 @@ class DegiroAdapter:
 
     def update(self, account: Account) -> Account:
         """Download the transactions, products, cash movements and charts (one login)."""
+        report_step('Connecting to Degiro…')
         conn = get_degiro_connection(account=account)
         account = connect_account(account, conn=conn)
+        report_step('Downloading transactions…')
         fetch_tx_history(account=account, degiro_conn=conn)
+        report_step('Downloading product details…')
         fetch_portfolio_products_info(account=account, degiro_conn=conn)
+        report_step('Downloading cash movements…')
         fetch_account_movements(account=account, degiro_conn=conn)
+        report_step('Downloading Degiro prices…')
         fetch_portfolio_charts(account=account, degiro_conn=conn)
+        report_step('Downloading exchange rates…')
         fetch_fx_charts(account=account, degiro_conn=conn)
         return account
 

@@ -26,6 +26,7 @@ from portfolio_manager.storage.tables import (
     save_tables,
 )
 from portfolio_manager.utils.dates import reset_time
+from portfolio_manager.utils.progress import report_step
 
 logger = logging.getLogger(__name__)
 
@@ -117,7 +118,9 @@ def update_data(account: Account) -> Account:
 
 def backtest_portfolio_account(account: Account) -> PortfolioBacktestData:
     """Backtest of the account from its saved records (its broker's ledger), saved to its file."""
-    backtest_data = backtest_ledger(account, broker_adapter(account).ledger(account))
+    ledger = broker_adapter(account).ledger(account)
+    report_step('Backtesting the portfolio…')
+    backtest_data = backtest_ledger(account, ledger)
     save_backtest_data(hist_portfolio_data=backtest_data)
     return backtest_data
 
@@ -259,8 +262,10 @@ def backtest_portfolio_benchmark(account: Account, index: pd.DatetimeIndex) -> P
     """Backtest of the benchmark of an account over the given dates (saved)."""
     benchmark = account_benchmark(account)
     # one column per instrument, in the order of the weights
+    report_step('Updating the benchmark prices…')
     prices_adj_df = get_benchmark_adj_prices(account, benchmark)
     warn_stale_prices(prices_adj_df, ts_end=index[-1], label=f'Benchmark of {account.name}')
+    report_step('Backtesting the benchmark…')
     backtest_data_benchmark = backtest_portfolio(
         name=f'{account.name}_benchmark',
         prices_df=prices_adj_df.reindex(index=index).ffill(),

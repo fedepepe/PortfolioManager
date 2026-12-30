@@ -12,6 +12,7 @@ from portfolio_manager.config.accounts import Account
 from portfolio_manager.config.settings import RESULTS_DIR
 from portfolio_manager.storage.files import load_df_dict_from_excel, save_df_dict_to_excel
 from portfolio_manager.storage.tables import derived_folder, has_tables, load_tables, save_tables
+from portfolio_manager.utils.progress import report_step
 
 RESULTS = 'results'  # kind of derived result (folder of the Parquet tables)
 
@@ -20,6 +21,7 @@ def compute_portfolio_performance(
     account: Account, hist_portfolio_data: PortfolioBacktestData, hist_benchmark_data: PortfolioBacktestData
 ):
     """Compute and save the performance of an account and of its benchmark."""
+    report_step('Computing performance and risk metrics…')
     results_dict = compute_portfolio_metrics(
         hist_portfolio_data=hist_portfolio_data, strategy_benchmark=hist_benchmark_data.nav
     )

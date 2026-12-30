@@ -54,6 +54,7 @@ from portfolio_manager.market_data.live import live_price
 from portfolio_manager.market_data.yahoo import is_yahoo_reachable
 from portfolio_manager.storage.queries import query_yahoo_instruments, search_yahoo_finance_instruments
 from portfolio_manager.utils.logs import hide_secrets
+from portfolio_manager.utils.progress import current_step
 
 logger = logging.getLogger(__name__)
 
@@ -61,6 +62,7 @@ NO_DATA_HINT = "press Update (downloads the broker's data, a few minutes)"
 UPDATE_COLOR = 'primary'  # Update button: nothing new to download
 UPDATE_AVAILABLE_COLOR = 'warning'  # Update button: the prices of a later trading day are final
 UPDATE_STATUS_REFRESH = 60_000  # milliseconds between two refreshes of Update and of the time of the last update
+UPDATE_STEP_REFRESH = 1_000  # milliseconds between two readings of the step of a running update
 # legend of the pie charts on their right: the pie keeps its size whatever the length of the legend
 PIE_LEGEND = dict(orientation='v', x=1.02, xanchor='left', y=0.5, yanchor='middle')
 
@@ -103,8 +105,10 @@ def build_content_portfolio(account: Account):
                         ),
                         dbc.Col(
                             [
-                                loading_wrapper(html.Div(id='update-status'), delay_show=500),
+                                # the time of the last update; during an update, its current step
+                                html.Div(id='update-status', className='d-flex align-items-center'),
                                 dcc.Interval(id='update-status-refresh', interval=UPDATE_STATUS_REFRESH),
+                                dcc.Interval(id='update-step-refresh', interval=UPDATE_STEP_REFRESH, disabled=True),
                             ],
                             style={'width': '10%'},
                         ),
@@ -433,14 +437,15 @@ def update_status(account: Account) -> tuple[str, str, str]:
     State('button-update', 'color'),
     State('button-update', 'title'),
     State('update-status', 'children'),
+    State('button-update', 'disabled'),
     prevent_initial_call=True,
 )
-def refresh_update_status(_, account_name: str, color: str, title: str, label) -> tuple[str, str, str]:
+def refresh_update_status(_, account_name: str, color: str, title: str, label, updating: bool) -> tuple[str, str, str]:
     """Refresh Update and the time of the last update (see update_status), only when they changed; not without
-    saved data, nor while a failed update is shown.
+    saved data, nor while an update runs (its steps are shown) or a failed one is shown.
     """
     account = get_account(account_name)
-    if account is None or missing_data(account, NO_DATA_HINT) is not None or not isinstance(label, str):
+    if account is None or missing_data(account, NO_DATA_HINT) is not None or updating or not isinstance(label, str):
         raise PreventUpdate
     status = update_status(account)
     if status == (color, title, label):
@@ -455,11 +460,15 @@ def refresh_update_status(_, account_name: str, color: str, title: str, label) -
     Input('button-update', 'n_clicks'),
     State('dropdown-portfolio', 'value'),
     prevent_initial_call=True,
-    running=[(Output('button-update', 'disabled'), True, False)],  # no second click while it runs
+    running=[
+        (Output('button-update', 'disabled'), True, False),  # no second click while it runs
+        (Output('update-step-refresh', 'disabled'), False, True),  # its steps shown while it runs
+    ],
 )
 def run_update(n_clicks, account_name: str) -> tuple:
-    """Update the data of the account (Update button, disabled while the update runs); the new data version redraws
-    the figures and the time of the update. A failure is shown next to the button instead (until the page is redrawn).
+    """Update the data of the account (Update button, disabled while the update runs, its current step shown next to
+    it); the new data version redraws the figures and the time of the update. A failure is shown next to the button
+    instead (until the page is redrawn).
     """
     # Dash also calls this when the page is built (prevent_initial_call does not apply, since
     # store-data-version is outside the page): update only on an actual click
@@ -472,6 +481,21 @@ def run_update(n_clicks, account_name: str) -> tuple:
         logger.exception('Update of %s failed', account_name)
         return no_update, html.Span(f'Not updated: {hide_secrets(str(e))}', className='text-danger')
     return time.time(), no_update
+
+
+# the step of the running update next to Update, with a spinner (read only while the update runs)
+@callback(
+    Output('update-status', 'children', allow_duplicate=True),
+    Input('update-step-refresh', 'n_intervals'),
+    State('update-status', 'children'),
+    prevent_initial_call=True,
+)
+def show_update_step(_, shown) -> list:
+    """The step of the running update (utils.progress), only when it changed."""
+    step = current_step()
+    if step is None or (isinstance(shown, list) and shown[-1] == step):
+        raise PreventUpdate
+    return [dbc.Spinner(size='sm', spinner_class_name='me-2'), step]
 
 
 # list the instruments matching the typed text as "{ticker} - {name}" (database only, no download)

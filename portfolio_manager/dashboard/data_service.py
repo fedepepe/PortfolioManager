@@ -25,6 +25,7 @@ from portfolio_manager.dashboard.portfolio_data import PortfolioData
 from portfolio_manager.market_data.freshness import final_since, latest_final_day
 from portfolio_manager.storage.files import to_file_name
 from portfolio_manager.storage.tables import derived_folder, tables_version
+from portfolio_manager.utils.progress import tracking_steps
 
 # tables of the benchmark backtest shown by the dashboard (the others are not loaded)
 BENCHMARK_FIELDS = ['cum_time_weighted_return']
@@ -124,5 +125,5 @@ def get_benchmark_data(account: Account) -> PortfolioBacktestData:
 
 def update_account(account: Account):
     """One update at a time: a second request waits for the running one to finish."""
-    with _UPDATE_LOCK:
+    with _UPDATE_LOCK, tracking_steps(account.name):
         refresh_account(account=account)

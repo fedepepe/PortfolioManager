@@ -25,6 +25,7 @@ from portfolio_manager.storage.queries import (
     save_ibkr_flex_report,
     update_account_currency,
 )
+from portfolio_manager.utils.progress import report_step
 
 logger = logging.getLogger(__name__)
 
@@ -75,7 +76,9 @@ class IbkrAdapter:
 
     def update(self, account: Account) -> Account:
         """Download the new reports; saves the base currency of the account (ValueError if it changed)."""
+        report_step('Downloading the IBKR reports…')
         download_reports(account)
+        report_step('Checking the base currency…')
         currency = base_currency(account)
         if currency is None:
             raise ValueError(

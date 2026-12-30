@@ -1,6 +1,9 @@
 """Degiro price charts of the portfolio products and of the exchange rates."""
 
 import logging
+import threading
+from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from enum import Enum
 
 import pandas as pd
@@ -115,7 +118,6 @@ def fetch_charts(
     client_details_table = degiro_conn.get_client_details()
     user_token = client_details_table['data']['id']
     # FETCH DATA
-    chart_fetcher = ChartFetcher(user_token=user_token)
     chart_df = pd.DataFrame()
     if not all([s == 'issueid' for s in product_info_df['vwd_identifier_type'].to_list()]):
         for prod_id in product_info_df.index:
@@ -131,10 +133,8 @@ def fetch_charts(
     product_info_df = product_info_df[product_info_df['vwd_id'].notna()]
     product_ids = product_info_df['id'].astype(int).to_list()
     vwd_ids = [product_info_df.loc[prod_id, 'vwd_id'] for prod_id in product_ids]
-    for vwd_id, product_id in zip(vwd_ids, product_ids, strict=True):
-        hist_df = fetch_hist_data_single(
-            chart_fetcher=chart_fetcher, vwd_id=vwd_id, period=period, resolution=resolution
-        )
+    histories = _fetch_histories(user_token, vwd_ids, period=period, resolution=resolution)
+    for hist_df, product_id in zip(histories, product_ids, strict=True):
         if hist_df.empty:
             continue
         insert_degiro_hist(product_id=product_id, df=hist_df)
@@ -153,6 +153,25 @@ def _chart_product_ids(account: Account, chart_name: str) -> list[int]:
     if chart_name == FX_RATES_CHART_FILE_NAME:
         return sorted(query_currency_pairs().values())
     return query_account_product_ids(account.name)
+
+
+# charts downloaded at the same time (e.g. the 55 exchange rates: about 30 s one by one)
+CHART_DOWNLOADS = 8
+
+
+def _fetch_histories(user_token: int, vwd_ids: list, period: Interval, resolution: Interval) -> Iterator[pd.DataFrame]:
+    """The charts of the products, in their order, downloaded CHART_DOWNLOADS at a time (see fetch_hist_data_single);
+    each download thread with its own connection.
+    """
+    local = threading.local()
+
+    def fetch(vwd_id) -> pd.DataFrame:
+        if not hasattr(local, 'fetcher'):
+            local.fetcher = ChartFetcher(user_token=user_token)
+        return fetch_hist_data_single(chart_fetcher=local.fetcher, vwd_id=vwd_id, period=period, resolution=resolution)
+
+    with ThreadPoolExecutor(max_workers=CHART_DOWNLOADS, thread_name_prefix='degiro-chart') as pool:
+        yield from pool.map(fetch, vwd_ids)
 
 
 def fetch_portfolio_charts(

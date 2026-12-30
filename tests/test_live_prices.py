@@ -76,12 +76,12 @@ def test_a_live_price_is_reused_for_a_while(prices, monkeypatch):
     assert prices['downloads'] == 2
 
 
-def pick_instrument(client, ticker: str, account: str) -> dict:
+def pick_instrument(client, ticker: str, account: str, adjusted: bool = True) -> dict:
     # the pick of an instrument in the chart's search, as the browser sends it
     deps = client.get('/_dash-dependencies').get_json()
     dep = next(d for d in deps if 'fig_instr_adj_close.figure' in d['output'])
     outputs = [o.rsplit('.', 1) for o in dep['output'].strip('.').split('...')]
-    values = {'dropdown_instr': ticker, 'dropdown-portfolio': account}
+    values = {'dropdown_instr': ticker, 'dropdown-portfolio': account, 'instr-adjusted': adjusted}
     payload = {
         'output': dep['output'],
         'outputs': [{'id': i, 'property': p} for i, p in outputs],
@@ -110,3 +110,51 @@ def test_the_instrument_chart_ends_with_the_live_price(prices, monkeypatch):
     y = np.frombuffer(base64.b64decode(y['bdata']), dtype=y['dtype']) if isinstance(y, dict) else y
     assert y[-1] == 101.0 and y[-2] == 100.0
     assert line['text'][-1].endswith('(live)') and '+1.0%' in line['name']
+
+
+def chart_lines(response: dict) -> dict[str, list[float]]:
+    # the lines of the instrument chart by name (without the return), their values as plotly sends them
+    lines = {}
+    for line in response['fig_instr_adj_close']['figure']['data']:
+        y = line['y']
+        y = np.frombuffer(base64.b64decode(y['bdata']), dtype=y['dtype']) if isinstance(y, dict) else y
+        lines[line['name'].split(' ')[0] + ' ' + line['name'].split(' ')[1]] = [float(v) for v in y]
+    return lines
+
+
+def test_the_instrument_chart_shows_the_closes_adjusted_or_as_quoted(prices, monkeypatch):
+    import portfolio_manager.dashboard.portfolio_page as page
+    from portfolio_manager.dashboard.app import app
+
+    add_account('Portfolio CHF', Brokers.DEGIRO, currency='CHF')
+    store_closes('D.L', 100.0, 'USD')  # a distributing fund in USD: 2 paid on 1 Jun
+    paid = pd.DataFrame({'close': [100.0], 'dividend': [2.0]}, index=[pd.Timestamp('2026-06-01')])
+    sql.save_yahoo_prices(sql.upsert_yahoo_instrument('D.L'), paid)
+    # in the account's currency at 0.8 CHF per USD (the rates come from Degiro's history)
+    monkeypatch.setattr(page, 'prices_to_base_curr', lambda account, price_df, curr_info: price_df * 0.8)
+    monkeypatch.setattr(page, 'is_yahoo_reachable', lambda: False)  # stored data only
+    client = app.server.test_client()
+    adjusted = pick_instrument(client, 'D.L', 'Portfolio CHF')
+    quoted = pick_instrument(client, 'D.L', 'Portfolio CHF', adjusted=False)
+    a, q = chart_lines(adjusted), chart_lines(quoted)
+    assert set(a) == set(q) == {'D.L [USD]', 'D.L [CHF]'}  # in the listing's currency and in the account's, both ways
+    assert q['D.L [USD]'][0] == 100.0 and a['D.L [USD]'][0] == pytest.approx(98.0)  # before 1 Jun: x (1 - 2 / 100)
+    assert q['D.L [USD]'][-1] == a['D.L [USD]'][-1] == 100.0  # the latest close: the same
+    assert q['D.L [CHF]'][0] == pytest.approx(80.0) and a['D.L [CHF]'][0] == pytest.approx(78.4)
+    titles = [r['fig_instr_adj_close']['figure']['layout']['yaxis']['title']['text'] for r in (adjusted, quoted)]
+    assert titles == ['Adjusted Closing Price', 'Closing Price (as quoted)']
+
+
+def test_an_exchange_rate_is_charted_in_its_own_currency_only(prices, monkeypatch):
+    import portfolio_manager.dashboard.portfolio_page as page
+    from portfolio_manager.dashboard.app import app
+
+    add_account('Portfolio CHF', Brokers.DEGIRO, currency='CHF')
+    store_closes('EURUSD=X', 1.1, 'USD')
+    store_closes('D.L', 100.0, 'USD')
+    monkeypatch.setattr(page, 'prices_to_base_curr', lambda account, price_df, curr_info: price_df * 0.8)
+    monkeypatch.setattr(page, 'is_yahoo_reachable', lambda: False)
+    client = app.server.test_client()
+    for adjusted in (True, False):
+        assert set(chart_lines(pick_instrument(client, 'EURUSD=X', 'Portfolio CHF', adjusted))) == {'EURUSD=X [USD]'}
+    assert set(chart_lines(pick_instrument(client, 'D.L', 'Portfolio CHF'))) == {'D.L [USD]', 'D.L [CHF]'}

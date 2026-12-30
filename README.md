@@ -6,7 +6,8 @@ It downloads the trades, cash movements and prices of one or more Degiro account
 portfolio, compares it with a benchmark, and backtests allocations of the classified ETF catalog.
 
 - **Portfolio** page: NAV against the benchmark, allocation, performance and risk metrics, correlations, risk
-  contributions, monthly returns, adjusted prices of the instruments held, and a price chart of any instrument.
+  contributions, monthly returns, adjusted prices of the instruments held, and a price chart of any instrument
+  (adjusted for distributions or as quoted, with a switch next to its search).
 - **Markets** page: the monthly returns of the last 12 months of sectors, world indices, bonds, commodities,
   currencies and crypto, as heatmaps.
 - **Strategic Asset Allocation** page: an allocation built in four steps (asset class weights, sub-classes,

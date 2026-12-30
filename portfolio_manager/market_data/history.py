@@ -557,6 +557,15 @@ def load_adjusted_closes(tickers: list[str]) -> pd.DataFrame:
     return pd.DataFrame(closes).reindex(columns=[t for t in tickers if t in closes])
 
 
+def load_quoted_closes(tickers: list[str]) -> pd.DataFrame:
+    """Stored closes of listings as quoted (not adjusted for distributions): date x ticker, in the currency of each
+    listing (see major_currency).
+    """
+    df = query_yahoo_prices(tickers, columns=['close'])
+    closes = {t: group.set_index('date')['close'].dropna() for t, group in df.groupby('ticker', sort=False)}
+    return pd.DataFrame(closes).reindex(columns=[t for t in tickers if t in closes])
+
+
 def traded_value(tickers: list[str], start: date | None = None) -> tuple[pd.DataFrame, dict[str, str]]:
     """Daily traded value (close x volume) of listings from a day on, each in the currency of the listing (amounts in
     hundredths, e.g. pence, converted): date x ticker, and the currency of each listing (listings without a known

@@ -44,7 +44,12 @@ from portfolio_manager.dashboard.data_service import (
     update_account,
 )
 from portfolio_manager.dashboard.portfolio_data import UNKNOWN, AllocationRiskLabels, PortfolioData
-from portfolio_manager.market_data.history import listing_currencies, load_adjusted_closes, refresh_history
+from portfolio_manager.market_data.history import (
+    listing_currencies,
+    load_adjusted_closes,
+    load_quoted_closes,
+    refresh_history,
+)
 from portfolio_manager.market_data.live import live_price
 from portfolio_manager.market_data.yahoo import is_yahoo_reachable
 from portfolio_manager.storage.queries import query_yahoo_instruments, search_yahoo_finance_instruments
@@ -126,13 +131,26 @@ def build_content_portfolio(account: Account):
                         html.Div(
                             card_wrapper(
                                 [
-                                    # options are filled while typing from the instruments in the database
-                                    dcc.Dropdown(
-                                        id='dropdown_instr',
-                                        options=[],
-                                        placeholder='Enter ticker, ISIN or name...',
-                                        searchable=True,
-                                        clearable=True,
+                                    html.Div(
+                                        [
+                                            # options are filled while typing from the instruments in the database
+                                            dcc.Dropdown(
+                                                id='dropdown_instr',
+                                                options=[],
+                                                placeholder='Enter ticker, ISIN or name...',
+                                                searchable=True,
+                                                clearable=True,
+                                                style={'flex': '1 1 40rem', 'minWidth': '12rem', 'maxWidth': '40rem'},
+                                            ),
+                                            # on: the closes adjusted for distributions; off: as quoted
+                                            dbc.Switch(
+                                                id='instr-adjusted',
+                                                label='Adjusted for distributions',
+                                                value=True,
+                                                className='mb-0 ms-4 text-nowrap',
+                                            ),
+                                        ],
+                                        className='d-flex align-items-center',
                                     ),
                                     windowed_graph('fig_instr_adj_close', get_fig_instr_adj_close()),
                                 ]
@@ -301,12 +319,14 @@ def get_table_perf(pf_data: PortfolioData) -> html.Table:
 
 
 # INSTRUMENT ADJUSTED CLOSE
-def get_fig_instr_adj_close() -> go.Figure:
-    """Empty chart of the instrument search (its title, the instrument or a message, is above it: windowed_graph)."""
+def get_fig_instr_adj_close(adjusted: bool = True) -> go.Figure:
+    """Empty chart of the instrument search (its title, the instrument or a message, is above it: windowed_graph), its
+    prices adjusted for distributions or as quoted.
+    """
     return go.Figure(
         layout=go.Layout(
             xaxis_title=dict(text='Date'),
-            yaxis_title=dict(text='Adjusted Closing Price'),
+            yaxis_title=dict(text='Adjusted Closing Price' if adjusted else 'Closing Price (as quoted)'),
             template=LAYOUT_TEMPLATE,
             margin=dict(t=WINDOW_HEADER_MARGIN),
         )
@@ -490,27 +510,34 @@ def search_instruments(search_value: str | None, value: str | None, options: lis
     Output(window_id('fig_instr_adj_close'), 'value'),
     Input('dropdown_instr', 'value'),
     Input(window_id('fig_instr_adj_close'), 'value'),
+    Input('instr-adjusted', 'value'),
     State('dropdown-portfolio', 'value'),
     prevent_initial_call=True,
 )
-def update_instr_adj_close_fig(ticker: str | None, window: str | None, account_name: str) -> tuple:
-    """Chart of the adjusted prices of the instrument picked in the search over the window, in its currency and in the
-    account's, ending with today's live price during its session (never stored), the legend with the return over the
-    window, and its title (the instrument, or why there is no chart); its history and live price are downloaded when it
-    is picked (not when the window changes: the live price downloaded then is reused for a while).
+def update_instr_adj_close_fig(
+    ticker: str | None, window: str | None, adjusted: bool | None, account_name: str
+) -> tuple:
+    """Chart of the prices of the instrument picked in the search over the window, adjusted for distributions or as
+    quoted (the switch next to the search), in its currency and in the account's (an exchange rate in its own
+    currency only), ending with today's live price during its session (never stored), the legend with the return over
+    the window, and its title (the instrument, or why there is no chart); its history and live price are downloaded
+    when it is picked (not when the window or the switch changes: the live price downloaded then is reused for a
+    while).
     """
+    adjusted = adjusted is not False  # adjusted unless switched off
     if not ticker:  # cleared selection
-        return get_fig_instr_adj_close(), '', [], no_update
+        return get_fig_instr_adj_close(adjusted), '', [], no_update
     account = get_account(account_name)
     instruments = query_yahoo_instruments([ticker])
     if instruments.empty:
-        return get_fig_instr_adj_close(), f'No instrument found for "{ticker}"', [], no_update
+        return get_fig_instr_adj_close(adjusted), f'No instrument found for "{ticker}"', [], no_update
     info = instruments.loc[ticker]
     name = next((n for n in (info['name_long'], info['name_short']) if isinstance(n, str) and n), ticker)
     currency = listing_currencies([ticker]).get(ticker, info['currency'])  # corrected if Yahoo reports a wrong one
     # bring the stored history of the selected listing up to date (the whole history the first time), and get its
     # live price
-    currencies = list(dict.fromkeys([currency, account.currency]))
+    fx = ticker.endswith('=X')  # an exchange rate: in its own currency only (in the account's it means nothing)
+    currencies = [currency] if fx else list(dict.fromkeys([currency, account.currency]))
     live = live_price(ticker, currencies, download=False)  # the one downloaded at the pick, if recent
     if ctx.triggered_id == 'dropdown_instr' and is_yahoo_reachable():
         try:
@@ -519,13 +546,13 @@ def update_instr_adj_close_fig(ticker: str | None, window: str | None, account_n
                 live = live_price(ticker, currencies)
         except Exception as e:  # any download problem: the stored history is shown
             logger.warning('Yahoo Finance download failed for %s: %s', ticker, e)
-    df = load_adjusted_closes([ticker])
+    df = load_adjusted_closes([ticker]) if adjusted else load_quoted_closes([ticker])
     if df.empty:
-        return get_fig_instr_adj_close(), f'No price history found for {name} ({ticker})', [], no_update
-    df_base = prices_to_base_curr(account=account, price_df=df, curr_info=[currency])
+        return get_fig_instr_adj_close(adjusted), f'No price history found for {name} ({ticker})', [], no_update
+    df_base = pd.DataFrame() if fx else prices_to_base_curr(account=account, price_df=df, curr_info=[currency])
     prices = df.iloc[:, 0].dropna()
     shown, options, value = window_choice(window, prices.index)
-    fig = get_fig_instr_adj_close().update_layout(showlegend=True)
+    fig = get_fig_instr_adj_close(adjusted).update_layout(showlegend=True)
     series = [(prices, currency)]
     if not df_base.empty and currency != account.currency:  # in the account's currency too, if it differs
         series.append((df_base.iloc[:, 0].dropna(), account.currency))
@@ -548,4 +575,4 @@ def update_instr_adj_close_fig(ticker: str | None, window: str | None, account_n
                 hovertemplate='%{text}: %{y}<extra></extra>',
             )
         )
-    return with_ui_revision(legend_inside(fig), ticker, shown), name, options, value
+    return with_ui_revision(legend_inside(fig), ticker, shown, adjusted), name, options, value

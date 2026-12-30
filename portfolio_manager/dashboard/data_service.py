@@ -7,7 +7,6 @@ update of an account.
 # Cached objects are shared by all browser sessions: callers must treat them as read-only.
 import logging
 import os
-import threading
 from datetime import datetime
 from functools import lru_cache
 
@@ -26,6 +25,7 @@ from portfolio_manager.dashboard.portfolio_data import PortfolioData
 from portfolio_manager.market_data.freshness import final_since, latest_final_day
 from portfolio_manager.storage.files import to_file_name
 from portfolio_manager.storage.tables import derived_folder, tables_version
+from portfolio_manager.utils.locks import ACCOUNT_UPDATES
 from portfolio_manager.utils.progress import tracking_steps
 
 logger = logging.getLogger(__name__)
@@ -33,8 +33,6 @@ logger = logging.getLogger(__name__)
 # tables of the benchmark backtest shown by the dashboard (the others are not loaded)
 BENCHMARK_FIELDS = ['cum_time_weighted_return']
 
-# serializes the updates of the accounts
-_UPDATE_LOCK = threading.Lock()
 _updating: str | None = None  # the account being updated
 _last_update: tuple[str, bool] | None = None  # the account updated last, and whether its update succeeded
 
@@ -129,15 +127,16 @@ def get_benchmark_data(account: Account) -> PortfolioBacktestData:
 
 
 def update_account(account: Account):
-    """One update at a time: a second request waits for the running one to finish. A request made while the same
-    account is updating (e.g. from a page reloaded meanwhile) does not update it again once that update succeeded.
+    """One update at a time (and none during a download in the background): a second request waits for the running one
+    to finish. A request made while the same account is updating (e.g. from a page reloaded meanwhile) does not update
+    it again once that update succeeded.
     """
     global _updating, _last_update
-    if not _UPDATE_LOCK.acquire(blocking=False):
+    if not ACCOUNT_UPDATES.acquire(blocking=False):
         running = _updating
-        _UPDATE_LOCK.acquire()
+        ACCOUNT_UPDATES.acquire()
         if running == account.name and _last_update == (account.name, True):
-            _UPDATE_LOCK.release()
+            ACCOUNT_UPDATES.release()
             logger.info('Update of %s not repeated: it was just updated', account.name)
             return
     try:
@@ -147,4 +146,4 @@ def update_account(account: Account):
         _last_update = (account.name, True)
     finally:
         _updating = None
-        _UPDATE_LOCK.release()
+        ACCOUNT_UPDATES.release()

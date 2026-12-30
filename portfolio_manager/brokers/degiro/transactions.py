@@ -102,15 +102,26 @@ def _store_records(model: type[DegiroRecord], account: Account, df: pd.DataFrame
     upsert_degiro_records(model, account.name, df)
 
 
-def fetch_tx_history(account: Account, degiro_conn: API | None = None) -> pd.DataFrame:
-    """Download the transactions of the last ten years into the database, with an Excel copy of all the stored ones."""
+def _from_date(since: date | None) -> date:
+    # first day of the records to download: since, or the last ten years
+    ten_years = date(year=date.today().year - 10, month=1, day=1)
+    return ten_years if since is None else max(since, ten_years)
+
+
+def fetch_tx_history(account: Account, degiro_conn: API | None = None, since: date | None = None) -> pd.DataFrame:
+    """Download the transactions since a day (the last ten years without it) into the database, with an Excel copy of
+    all the stored ones; the stored ones before that day are kept.
+    """
     if degiro_conn is None:
         degiro_conn = get_degiro_connection(account=account)
-    from_date = date(year=date.today().year - 10, month=1, day=1)
+    from_date = _from_date(since)
     transactions_history = degiro_conn.get_transactions_history(
         transaction_request=HistoryRequest(from_date=from_date, to_date=date.today()),
         raw=False,
     )
+    if not transactions_history.data:  # none since that day: the stored ones are kept as they are
+        logger.info('No transactions of %s since %s', account.name, from_date)
+        return pd.DataFrame()
     tx_history_df = field_list_to_df(data=transactions_history.data)
     _store_records(DegiroTransaction, account, tx_history_df, from_date)
     fu.save_df_to_excel(df=load_tx_history(account), file_name=tx_history_file_name(account), folder_name=DATA_DIR)
@@ -124,17 +135,22 @@ def load_tx_history(account: Account) -> pd.DataFrame:
     return tx_history_df
 
 
-def fetch_account_movements(account: Account, degiro_conn: API | None = None) -> pd.DataFrame:
-    """Download the cash movements of the last ten years into the database, with an Excel copy of all the stored
-    ones.
+def fetch_account_movements(
+    account: Account, degiro_conn: API | None = None, since: date | None = None
+) -> pd.DataFrame:
+    """Download the cash movements since a day (the last ten years without it) into the database, with an Excel copy of
+    all the stored ones; the stored ones before that day are kept.
     """
     if degiro_conn is None:
         degiro_conn = get_degiro_connection(account=account)
-    from_date = date(year=date.today().year - 10, month=1, day=1)
+    from_date = _from_date(since)
     account_overview = degiro_conn.get_account_overview(
         overview_request=OverviewRequest(from_date=from_date, to_date=date.today()),
         raw=False,
     )
+    if not account_overview.cash_movements:  # none since that day: the stored ones are kept as they are
+        logger.info('No cash movements of %s since %s', account.name, from_date)
+        return pd.DataFrame()
     account_movements_df = field_list_to_df(data=account_overview.cash_movements)
     _store_records(DegiroCashMovement, account, account_movements_df, from_date)
     fu.save_df_to_excel(

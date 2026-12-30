@@ -352,6 +352,16 @@ class BrokerAccount(Base):
     position = Column(Integer, nullable=False)  # order in which the accounts were added
 
 
+# When the Degiro records of each account were last downloaded (the next update downloads from shortly before)
+class DegiroDownload(Base):
+    """The last successful download of an account's Degiro records, and the last one over the full ten years."""
+
+    __tablename__ = 'degiro_downloads'
+    account = Column(String, primary_key=True)
+    last_at = Column(DateTime, nullable=False)
+    full_at = Column(DateTime)
+
+
 # Currency pairs traded at Degiro, with the product of their exchange rate (from the account information)
 class CurrencyPair(Base):
     """A currency pair, e.g. EUR/CHF: the price of one EUR in CHF is the price of the product."""

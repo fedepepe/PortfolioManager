@@ -4,6 +4,7 @@ import logging
 import threading
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from datetime import date
 from enum import Enum
 
 import pandas as pd
@@ -21,6 +22,7 @@ from portfolio_manager.storage.queries import (
     query_account_product_ids,
     query_currency_pairs,
     query_degiro_hist,
+    query_degiro_hist_products,
 )
 
 logger = logging.getLogger(__name__)
@@ -103,8 +105,12 @@ def fetch_charts(
     period: Interval | None = Interval.P10Y,
     resolution: Interval | None = Interval.P1D,
     return_df: bool = True,
+    since: date | None = None,
 ) -> pd.DataFrame:
-    """All historical data is stored into the database; the chart_type column is returned if return_df is True."""
+    """All historical data is stored into the database; the chart_type column is returned if return_df is True. With
+    since, the products with a stored history are downloaded over the shortest period covering it (see chart_period):
+    their older stored days are kept; the others over period.
+    """
     if degiro_conn is None:
         degiro_conn = get_degiro_connection()
     if product_info_df is None:
@@ -133,7 +139,18 @@ def fetch_charts(
     product_info_df = product_info_df[product_info_df['vwd_id'].notna()]
     product_ids = product_info_df['id'].astype(int).to_list()
     vwd_ids = [product_info_df.loc[prod_id, 'vwd_id'] for prod_id in product_ids]
-    histories = _fetch_histories(user_token, vwd_ids, period=period, resolution=resolution)
+    periods = [period] * len(product_ids)
+    if since is not None:
+        stored, recent = query_degiro_hist_products(product_ids), chart_period(since)
+        periods = [recent if product_id in stored else period for product_id in product_ids]
+        logger.info(
+            'Degiro charts: %d over %s, %d over %s',
+            periods.count(recent),
+            recent.name,
+            len(periods) - periods.count(recent),
+            period.name,
+        )
+    histories = _fetch_histories(user_token, list(zip(vwd_ids, periods, strict=True)), resolution=resolution)
     for hist_df, product_id in zip(histories, product_ids, strict=True):
         if hist_df.empty:
             continue
@@ -159,28 +176,54 @@ def _chart_product_ids(account: Account, chart_name: str) -> list[int]:
 CHART_DOWNLOADS = 8
 
 
-def _fetch_histories(user_token: int, vwd_ids: list, period: Interval, resolution: Interval) -> Iterator[pd.DataFrame]:
-    """The charts of the products, in their order, downloaded CHART_DOWNLOADS at a time (see fetch_hist_data_single);
-    each download thread with its own connection.
+# the periods Degiro charts can be asked for (it takes no start day), with the days they cover at least
+CHART_PERIODS = [
+    (Interval.P1W, 7),
+    (Interval.P1M, 28),
+    (Interval.P3M, 89),
+    (Interval.P6M, 181),
+    (Interval.P1Y, 365),
+    (Interval.P3Y, 3 * 365),
+    (Interval.P5Y, 5 * 365),
+]
+
+
+def chart_period(since: date) -> Interval:
+    """The shortest chart period covering the days since a day (ten years beyond five)."""
+    days = (date.today() - since).days
+    return next((period for period, covered in CHART_PERIODS if covered >= days), Interval.P10Y)
+
+
+def _fetch_histories(
+    user_token: int, requests: list[tuple[int, Interval]], resolution: Interval
+) -> Iterator[pd.DataFrame]:
+    """The charts of the products (vwd id, period), in their order, downloaded CHART_DOWNLOADS at a time (see
+    fetch_hist_data_single); each download thread with its own connection.
     """
     local = threading.local()
 
-    def fetch(vwd_id) -> pd.DataFrame:
+    def fetch(request: tuple[int, Interval]) -> pd.DataFrame:
         if not hasattr(local, 'fetcher'):
             local.fetcher = ChartFetcher(user_token=user_token)
+        vwd_id, period = request
         return fetch_hist_data_single(chart_fetcher=local.fetcher, vwd_id=vwd_id, period=period, resolution=resolution)
 
     with ThreadPoolExecutor(max_workers=CHART_DOWNLOADS, thread_name_prefix='degiro-chart') as pool:
-        yield from pool.map(fetch, vwd_ids)
+        yield from pool.map(fetch, requests)
 
 
 def fetch_portfolio_charts(
-    account: Account, degiro_conn: API | None = None, chart_name: str = PRODUCTS_CHART_FILE_NAME
+    account: Account,
+    degiro_conn: API | None = None,
+    chart_name: str = PRODUCTS_CHART_FILE_NAME,
+    since: date | None = None,
 ):
     """Download the price charts of the products of an account (or of the exchange rates) into the database, with an
-    Excel copy.
+    Excel copy; with since, only the recent part of the stored ones (see fetch_charts).
     """
-    fetch_charts(degiro_conn=degiro_conn, product_ids=_chart_product_ids(account, chart_name), return_df=False)
+    fetch_charts(
+        degiro_conn=degiro_conn, product_ids=_chart_product_ids(account, chart_name), return_df=False, since=since
+    )
     save_df_to_excel(
         df=load_portfolio_charts(account, chart_name=chart_name),
         file_name=charts_file_name(account, chart_name),
@@ -197,9 +240,9 @@ def load_portfolio_charts(
     return chart_df
 
 
-def fetch_fx_charts(account: Account, degiro_conn: API | None = None):
-    """Download the exchange rate charts into the database, with an Excel copy."""
-    fetch_portfolio_charts(account, degiro_conn=degiro_conn, chart_name=FX_RATES_CHART_FILE_NAME)
+def fetch_fx_charts(account: Account, degiro_conn: API | None = None, since: date | None = None):
+    """Download the exchange rate charts into the database, with an Excel copy (see fetch_portfolio_charts)."""
+    fetch_portfolio_charts(account, degiro_conn=degiro_conn, chart_name=FX_RATES_CHART_FILE_NAME, since=since)
 
 
 # currencies through which a rate is computed when no pair links two currencies

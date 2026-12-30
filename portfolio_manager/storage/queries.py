@@ -3,7 +3,7 @@
 import json
 import logging
 from datetime import date, datetime
-from typing import Any
+from typing import Any, NamedTuple
 
 import pandas as pd
 from sqlalchemy import Boolean, Date, DateTime, Float, Integer, delete, func, insert, select
@@ -29,6 +29,7 @@ from portfolio_manager.storage.models import (
     BrokerAccount,
     CurrencyPair,
     DegiroCashMovement,
+    DegiroDownload,
     DegiroHistData,
     DegiroTransaction,
     DegiroYahooMap,
@@ -908,6 +909,42 @@ def query_degiro_hist(
     if len(columns) == 1:
         return data[columns[0]]
     return data
+
+
+class DegiroDownloadTimes(NamedTuple):
+    """When an account's Degiro records were last downloaded, and last downloaded over the full ten years."""
+
+    last_at: datetime
+    full_at: datetime | None
+
+
+def query_degiro_download(account_name: str) -> DegiroDownloadTimes | None:
+    """The last downloads of an account's Degiro records (None if never downloaded)."""
+    with SessionLocal() as session:
+        row = session.get(DegiroDownload, account_name)
+        return None if row is None else DegiroDownloadTimes(row.last_at, row.full_at)
+
+
+def save_degiro_download(account_name: str, at: datetime, full: bool):
+    """Save a successful download of an account's Degiro records (over the full ten years with full)."""
+    with SessionLocal() as session:
+        row = session.get(DegiroDownload, account_name)
+        if row is None:
+            row = DegiroDownload(account=account_name, last_at=at)
+            session.add(row)
+        row.last_at = at
+        if full:
+            row.full_at = at
+        _commit(session, message=f'Degiro download of {account_name}')
+
+
+def query_degiro_hist_products(product_ids: list[int]) -> set[int]:
+    """The products with a stored Degiro history."""
+    stmt = (
+        select(DegiroHistData.product_id).where(DegiroHistData.product_id.in_([int(p) for p in product_ids])).distinct()
+    )
+    with engine.connect() as connection:
+        return {int(p) for p in connection.execute(stmt).scalars()}
 
 
 def get_max_product_id() -> int:

@@ -33,7 +33,7 @@ from portfolio_manager.analytics.instruments import (
     rank_by_traded_value,
 )
 from portfolio_manager.analytics.saa import clear_day_cache
-from portfolio_manager.config.accounts import list_accounts
+from portfolio_manager.config.accounts import Brokers, list_accounts
 from portfolio_manager.market_data.freshness import FINAL_HOUR, due_listings, latest_final_day, update_listing
 from portfolio_manager.market_data.rates import update_rates
 from portfolio_manager.market_data.yahoo import is_yahoo_reachable
@@ -42,14 +42,18 @@ from portfolio_manager.storage.queries import (
     query_account_product_ids,
     query_allocation,
     query_benchmark,
+    query_degiro_download,
     query_degiro_yahoo_map,
     query_index_members,
     query_taa_instruments,
 )
+from portfolio_manager.utils.locks import ACCOUNT_UPDATES
+from portfolio_manager.utils.progress import tracking_steps
 
 logger = logging.getLogger(__name__)
 
 CHECK_EVERY = 15 * 60  # seconds between two passes
+FULL_DOWNLOAD_EVERY = timedelta(days=7)  # the Degiro records of each account downloaded over ten years this often
 RETRY_AFTER = timedelta(hours=3)  # a listing whose download brought nothing new is tried again after this
 PAUSE = 0.2  # seconds between two downloads (spread the requests to Yahoo Finance)
 
@@ -106,6 +110,7 @@ class BackgroundUpdater:
         self._attempts: dict[str, datetime] = {}  # last download that brought nothing new, by listing
         self._rates_checked: datetime | None = None  # last update of the interest rates
         self._rates_failed = False  # a series of the last update was not downloaded
+        self._full_attempts: dict[str, datetime] = {}  # last full Degiro download tried, by account
         self._lock = threading.Lock()  # one pass at a time
         self._thread: threading.Thread | None = None
         self._user_downloads = 0  # downloads started from the dashboard, running now
@@ -147,6 +152,10 @@ class BackgroundUpdater:
                 self.update_rates()
             except Exception:
                 logger.exception('Background update of the interest rates failed')
+            try:
+                self.full_degiro_downloads()
+            except Exception:
+                logger.exception('Full download of the Degiro records failed')
             time.sleep(CHECK_EVERY)
 
     def run_pass(self, now: datetime | None = None) -> int:
@@ -208,6 +217,37 @@ class BackgroundUpdater:
         results = update_rates()
         self._rates_checked, self._rates_failed = now, bool(results.get('failed'))
         return True
+
+    def full_degiro_downloads(self, now: datetime | None = None) -> list[str]:
+        """Download the Degiro records of the connected Degiro accounts over the full ten years, once every
+        FULL_DOWNLOAD_EVERY (an update downloads only the recent ones; this picks up Degiro's corrections of older
+        ones). Not while an account updates (tried again at the next pass), again after RETRY_AFTER if it failed;
+        the records only: the next update recomputes the portfolio. Returns the accounts downloaded.
+        """
+        from portfolio_manager.brokers.degiro.adapter import DegiroAdapter
+
+        now = now or datetime.now()
+        downloaded = []
+        for account in list_accounts():
+            if account.broker != Brokers.DEGIRO or account.currency is None:  # not connected yet
+                continue
+            times = query_degiro_download(account.name)
+            if times is not None and times.full_at is not None and now - times.full_at < FULL_DOWNLOAD_EVERY:
+                continue
+            if now - self._full_attempts.get(account.name, datetime.min) < RETRY_AFTER:
+                continue
+            if not ACCOUNT_UPDATES.acquire(blocking=False):  # an account updates: the next pass
+                return downloaded
+            try:
+                self._full_attempts[account.name] = now
+                with tracking_steps(f'{account.name} (weekly full download)'):
+                    DegiroAdapter().update(account, full=True)
+                downloaded.append(account.name)
+            except Exception:  # tried again after RETRY_AFTER
+                logger.exception('Full download of the Degiro records of %s failed', account.name)
+            finally:
+                ACCOUNT_UPDATES.release()
+        return downloaded
 
 
 UPDATER = BackgroundUpdater()  # the one of the dashboard server

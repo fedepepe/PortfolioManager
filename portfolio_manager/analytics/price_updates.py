@@ -99,7 +99,8 @@ def priority_tickers() -> list[str]:
         ranked = rank_by_traded_value(connected[0], averages)
     else:
         ranked = averages.sort_values('traded_value', ascending=False).index.to_list()
-    rest = [t for t in catalog if t not in set(ranked)]  # without recent prices: last
+    with_prices = set(ranked)
+    rest = [t for t in catalog if t not in with_prices]  # without recent prices: last
     return list(dict.fromkeys(first + ranked + rest))
 
 

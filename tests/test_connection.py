@@ -1,3 +1,5 @@
+from datetime import date, timedelta
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -162,3 +164,40 @@ def test_load_fx_rates_reads_only_the_pairs_it_can_use(temp_db, monkeypatch):
     assert read[-1] == [1, 2]  # the pairs between CHF, USD and the cross currencies EUR, USD
     rates = load_fx_rates(account, ['GBP'], index=DAYS)
     assert read[-1] == [1, 2, 4] and rates['GBP/CHF'].tolist() == pytest.approx([1.0, 1.0])  # 1 / EUR/GBP x EUR/CHF
+
+
+def test_an_update_records_the_currency_pairs_its_rates_are_computed_from(temp_db):
+    pairs = {'EUR/CHF': 1, 'USD/CHF': 2, 'EUR/GBP': 4, 'GBP/JPY': 3}
+    sql.upsert_currency_pairs(pairs)
+    for product_id in pairs.values():
+        sql.insert_degiro_hist(product_id, pd.DataFrame({'price': [1.0, 1.1]}, index=DAYS[:2]))
+    account = Account('Portfolio CHF', Brokers.DEGIRO, 'config.json', 'CHF')
+    load_fx_rates(account, ['USD'], index=DAYS)  # outside an update: nothing recorded
+    assert sql.query_fx_pairs_read('Portfolio CHF') is None
+    with charts.recording_fx_pairs(account):
+        load_fx_rates(account, ['USD'], index=DAYS)
+        load_fx_rates(account, ['GBP', 'JPY'], index=DAYS)  # GBP through EUR; no rate for JPY
+    assert sql.query_fx_pairs_read('Portfolio CHF') == ['EUR/CHF', 'EUR/GBP', 'USD/CHF']
+    with pytest.raises(RuntimeError), charts.recording_fx_pairs(account):  # a failed update keeps the record
+        load_fx_rates(account, ['USD'], index=DAYS)
+        raise RuntimeError
+    assert sql.query_fx_pairs_read('Portfolio CHF') == ['EUR/CHF', 'EUR/GBP', 'USD/CHF']
+    with charts.recording_fx_pairs(account):  # an update converting nothing records none
+        pass
+    assert sql.query_fx_pairs_read('Portfolio CHF') == []
+
+
+def test_an_update_downloads_only_the_pairs_its_last_update_read(temp_db, monkeypatch):
+    sql.upsert_currency_pairs({'EUR/CHF': 1, 'USD/CHF': 2, 'GBP/JPY': 3})
+    downloaded = []
+    monkeypatch.setattr(charts, 'fetch_charts', lambda degiro_conn, product_ids, since: downloaded.append(product_ids))
+    monkeypatch.setattr(charts, 'save_df_to_excel', lambda **kw: None)
+    account = Account('Portfolio CHF', Brokers.DEGIRO, 'config.json', 'CHF')
+    week_ago = date.today() - timedelta(days=7)
+    charts.fetch_fx_charts(account, since=week_ago)  # no record yet: every pair
+    sql.save_fx_pairs_read('Portfolio CHF', ['USD/CHF', 'EUR/CHF'])
+    charts.fetch_fx_charts(account, since=week_ago)
+    charts.fetch_fx_charts(account)  # the full download: every pair
+    sql.save_fx_pairs_read('Portfolio CHF', [])
+    charts.fetch_fx_charts(account, since=week_ago)  # nothing to download
+    assert downloaded == [[1, 2, 3], [1, 2], [1, 2, 3]]

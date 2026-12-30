@@ -4,6 +4,7 @@ import logging
 import threading
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from datetime import date
 from enum import Enum
 
@@ -23,6 +24,8 @@ from portfolio_manager.storage.queries import (
     query_currency_pairs,
     query_degiro_hist,
     query_degiro_hist_products,
+    query_fx_pairs_read,
+    save_fx_pairs_read,
 )
 
 logger = logging.getLogger(__name__)
@@ -182,16 +185,15 @@ def _fetch_histories(user_token: int, requests: list[tuple[int, Interval]]) -> I
         yield from pool.map(fetch, requests)
 
 
-def fetch_portfolio_charts(
-    account: Account,
-    degiro_conn: API | None = None,
-    chart_name: str = PRODUCTS_CHART_FILE_NAME,
-    since: date | None = None,
-):
-    """Download the price charts of the products of an account (or of the exchange rates) into the database, with an
-    Excel copy; with since, only the recent part of the stored ones (see fetch_charts).
+def fetch_portfolio_charts(account: Account, degiro_conn: API | None = None, since: date | None = None):
+    """Download the price charts of the products of an account into the database, with an Excel copy; with since,
+    only the recent part of the stored ones (see fetch_charts).
     """
-    fetch_charts(degiro_conn=degiro_conn, product_ids=_chart_product_ids(account, chart_name), since=since)
+    fetch_charts(degiro_conn=degiro_conn, product_ids=query_account_product_ids(account.name), since=since)
+    _save_charts_copy(account, PRODUCTS_CHART_FILE_NAME)
+
+
+def _save_charts_copy(account: Account, chart_name: str):
     save_df_to_excel(
         df=load_portfolio_charts(account, chart_name=chart_name),
         file_name=charts_file_name(account, chart_name),
@@ -207,36 +209,69 @@ def load_portfolio_charts(account: Account, chart_name: str = PRODUCTS_CHART_FIL
 
 
 def fetch_fx_charts(account: Account, degiro_conn: API | None = None, since: date | None = None):
-    """Download the exchange rate charts into the database, with an Excel copy (see fetch_portfolio_charts)."""
-    fetch_portfolio_charts(account, degiro_conn=degiro_conn, chart_name=FX_RATES_CHART_FILE_NAME, since=since)
+    """Download the exchange rate charts into the database, with an Excel copy (see fetch_portfolio_charts). With
+    since (an update), only the pairs the last update of the account read (see recording_fx_pairs): the weekly full
+    download (without since) downloads them all, as the first update of an account.
+    """
+    pairs = query_currency_pairs()
+    read = query_fx_pairs_read(account.name) if since is not None else None
+    product_ids = sorted(pairs.values()) if read is None else sorted(pairs[pair] for pair in read if pair in pairs)
+    if product_ids:
+        fetch_charts(degiro_conn=degiro_conn, product_ids=product_ids, since=since)
+    _save_charts_copy(account, FX_RATES_CHART_FILE_NAME)
+
+
+_recording = threading.local()  # the currency pairs read in the update running in this thread (recording_fx_pairs)
+
+
+@contextmanager
+def recording_fx_pairs(account: Account) -> Iterator[None]:
+    """Within it (an update of the account, in this thread), the currency pairs its exchange rates are computed from
+    are recorded (see load_fx_rates); once it succeeded, they are saved as the pairs its next update downloads (see
+    fetch_fx_charts). A failed update keeps the saved ones.
+    """
+    read: set[str] = set()
+    _recording.read = read
+    try:
+        yield
+    finally:
+        _recording.read = None
+    save_fx_pairs_read(account.name, sorted(read))
 
 
 # currencies through which a rate is computed when no pair links two currencies
 CROSS_CURRENCIES = ('EUR', 'USD')
 
 
-def exchange_rate(pair_prices: pd.DataFrame, currency: str, base: str) -> pd.Series | None:
+def exchange_rate(
+    pair_prices: pd.DataFrame, currency: str, base: str, read: set[str] | None = None
+) -> pd.Series | None:
     """Price of one unit of a currency in the base currency, from the prices of the currency pairs ({base}/{quote}
-    columns): the direct pair, the inverse pair, or a cross rate through EUR or USD; None without any.
+    columns): the direct pair, the inverse pair, or a cross rate through EUR or USD; None without any. The pairs it is
+    computed from are added to read, if given.
     """
 
-    def from_pair(first: str, second: str) -> pd.Series | None:
+    def from_pair(first: str, second: str) -> tuple[pd.Series, list[str]] | None:
         if f'{first}/{second}' in pair_prices:
-            return pair_prices[f'{first}/{second}']
+            return pair_prices[f'{first}/{second}'], [f'{first}/{second}']
         if f'{second}/{first}' in pair_prices:
-            return 1.0 / pair_prices[f'{second}/{first}']
+            return 1.0 / pair_prices[f'{second}/{first}'], [f'{second}/{first}']
         return None
 
-    rate = from_pair(currency, base)
+    found = from_pair(currency, base)
     for via in CROSS_CURRENCIES:
-        if rate is not None:
+        if found is not None:
             break
         if via in (currency, base):
             continue
         to_via, from_via = from_pair(currency, via), from_pair(via, base)
         if to_via is not None and from_via is not None:
-            rate = to_via.mul(from_via)
-    return None if rate is None else rate.rename(f'{currency}/{base}')
+            found = to_via[0].mul(from_via[0]), to_via[1] + from_via[1]
+    if found is None:
+        return None
+    if read is not None:
+        read.update(found[1])
+    return found[0].rename(f'{currency}/{base}')
 
 
 def load_fx_rates(
@@ -258,7 +293,7 @@ def load_fx_rates(
     pair_prices = pair_prices.rename(columns={product_id: pair for pair, product_id in pairs.items()})
     rates = []
     for cur in curr_foreign_lst:
-        rate = exchange_rate(pair_prices, currency=cur, base=account.currency)
+        rate = exchange_rate(pair_prices, currency=cur, base=account.currency, read=getattr(_recording, 'read', None))
         if rate is None:
             logger.warning('Missing foreign exchange historical time series for %s/%s', cur, account.currency)
         else:

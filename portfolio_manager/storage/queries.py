@@ -35,6 +35,7 @@ from portfolio_manager.storage.models import (
     DegiroYahooMap,
     EtfCatalogEntry,
     EtfClass,
+    FxPairsRead,
     IbkrFlexReport,
     IndexChange,
     IndexMember,
@@ -914,6 +915,24 @@ def save_degiro_download(account_name: str, at: datetime, full: bool):
         if full:
             row.full_at = at
         _commit(session, message=f'Degiro download of {account_name}')
+
+
+def query_fx_pairs_read(account_name: str) -> list[str] | None:
+    """The currency pairs the last update of an account read (None if none recorded yet)."""
+    with SessionLocal() as session:
+        row = session.get(FxPairsRead, account_name)
+        return None if row is None else [pair for pair in row.pairs.split(',') if pair]
+
+
+def save_fx_pairs_read(account_name: str, pairs: list[str]):
+    """Save the currency pairs an update of an account read, in place of the previous ones."""
+    with SessionLocal() as session:
+        row = session.get(FxPairsRead, account_name)
+        if row is None:
+            row = FxPairsRead(account=account_name)
+            session.add(row)
+        row.pairs, row.saved_at = ','.join(sorted(pairs)), datetime.now()
+        _commit(session, message=f'currency pairs read by {account_name}')
 
 
 def query_degiro_hist_products(product_ids: list[int]) -> set[int]:

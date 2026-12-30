@@ -12,6 +12,7 @@ from portfolio_manager.backtest.adjusted_prices import get_benchmark_adj_prices,
 from portfolio_manager.backtest.engine import backtest_portfolio
 from portfolio_manager.backtest.portfolio import PortfolioBacktestData
 from portfolio_manager.brokers.base import broker_adapter
+from portfolio_manager.brokers.degiro.charts import recording_fx_pairs
 from portfolio_manager.brokers.ledger import AccountLedger, CashKind, market_rates
 from portfolio_manager.config.account_settings import DEFAULT_BENCHMARKS, Benchmark
 from portfolio_manager.config.accounts import Account
@@ -291,9 +292,10 @@ def refresh_benchmark(account: Account) -> PortfolioBacktestData:
 
 def refresh_account(account: Account):
     """Fetch new data from the broker, then recompute and save backtest and performance of portfolio and benchmark.
-    The stored Yahoo prices are brought up to date meanwhile (see yahoo_prices_ahead).
+    The stored Yahoo prices are brought up to date meanwhile (see yahoo_prices_ahead); the currency pairs the update
+    reads are recorded, for the next one to download only those (see recording_fx_pairs).
     """
-    with yahoo_prices_ahead(account, _benchmark_tickers(account)):
+    with yahoo_prices_ahead(account, _benchmark_tickers(account)), recording_fx_pairs(account):
         account = update_data(account=account)
         hist_portfolio_data = backtest_portfolio_account(account=account)
         hist_benchmark_data = backtest_portfolio_benchmark(account=account, index=hist_portfolio_data.nav.index)

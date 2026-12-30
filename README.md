@@ -226,8 +226,10 @@ kept even when Degiro no longer returns them (it returns ten years), and the pro
 update downloads the records from 7 days before the last successful download of the account (Degiro may book a record
 days later with an earlier date): the transactions and cash movements since that day, the charts of the prices and
 exchange rates over the shortest period covering it (Degiro charts take a period, not a start day), and the full ten
-years the first time and for a product without stored prices. Once a week, the dashboard server downloads the full ten
-years of each connected Degiro account in the background, to pick up Degiro's corrections of older records (the next
+years the first time and for a product without stored prices. Of the exchange rates, an update downloads only the
+currency pairs that the previous update of the account converted with (recorded in the database, e.g. EUR/CHF and
+USD/CHF), all of them the first time. Once a week, the dashboard server downloads the full ten years of each connected
+Degiro account in the background, with every exchange rate, to pick up Degiro's corrections of older records (the next
 Update recomputes the portfolio with them); an Update pressed meanwhile waits for it. While an update runs, its current
 step is shown next to Update, and the duration of each step is written in the log. A
 backtest ends on the last day with the prices of all the products held, so a day that Degiro has only partly published

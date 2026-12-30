@@ -362,6 +362,18 @@ class DegiroDownload(Base):
     full_at = Column(DateTime)
 
 
+# The currency pairs the last update of each account computed its exchange rates from (its next update downloads them)
+class FxPairsRead(Base):
+    """The currency pairs read by the last successful update of an account (e.g. EUR/CHF, USD/CHF; none if it converted
+    nothing), comma-separated.
+    """
+
+    __tablename__ = 'fx_pairs_read'
+    account = Column(String, primary_key=True)
+    pairs = Column(String, nullable=False)
+    saved_at = Column(DateTime, nullable=False)
+
+
 # Currency pairs traded at Degiro, with the product of their exchange rate (from the account information)
 class CurrencyPair(Base):
     """A currency pair, e.g. EUR/CHF: the price of one EUR in CHF is the price of the product."""

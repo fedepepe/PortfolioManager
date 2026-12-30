@@ -37,6 +37,7 @@ from portfolio_manager.config.accounts import Brokers, list_accounts
 from portfolio_manager.market_data.freshness import FINAL_HOUR, due_listings, latest_final_day, update_listing
 from portfolio_manager.market_data.rates import update_rates
 from portfolio_manager.market_data.yahoo import is_yahoo_reachable
+from portfolio_manager.storage.files import excel_copies_later
 from portfolio_manager.storage.queries import (
     list_allocations,
     query_account_product_ids,
@@ -240,7 +241,8 @@ class BackgroundUpdater:
                 return downloaded
             try:
                 self._full_attempts[account.name] = now
-                with tracking_steps(f'{account.name} (weekly full download)'):
+                label = f'{account.name} (weekly full download)'
+                with tracking_steps(label), excel_copies_later(label):
                     DegiroAdapter().update(account, full=True)
                 downloaded.append(account.name)
             except Exception:  # tried again after RETRY_AFTER

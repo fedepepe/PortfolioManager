@@ -23,7 +23,7 @@ from portfolio_manager.config.accounts import Account, get_account
 from portfolio_manager.config.settings import DATA_DIR, RESULTS_DIR
 from portfolio_manager.dashboard.portfolio_data import PortfolioData
 from portfolio_manager.market_data.freshness import final_since, latest_final_day
-from portfolio_manager.storage.files import to_file_name
+from portfolio_manager.storage.files import excel_copies_later, to_file_name
 from portfolio_manager.storage.tables import derived_folder, tables_version
 from portfolio_manager.utils.locks import ACCOUNT_UPDATES
 from portfolio_manager.utils.progress import tracking_steps
@@ -46,9 +46,12 @@ def _file_version(path: str) -> float:
 
 
 def _version(results: list[tuple[str, str, str]]) -> str:
-    # latest save of the given derived results (kind, name, folder of their Excel file before the Parquet tables)
-    versions = [tables_version(derived_folder(kind, name)) for kind, name, _ in results]
-    versions += [_file_version(f'{folder}/{to_file_name(name)}.xlsx') for _, name, folder in results]
+    # latest save of the given derived results (kind, name, folder of their Excel file): their tables, or the Excel
+    # file saved before the tables (not the Excel copy saved with them: written after an update, in the background)
+    versions = [
+        tables_version(derived_folder(kind, name)) or _file_version(f'{folder}/{to_file_name(name)}.xlsx')
+        for kind, name, folder in results
+    ]
     return str(max(versions))
 
 
@@ -141,7 +144,7 @@ def update_account(account: Account):
             return
     try:
         _updating, _last_update = account.name, (account.name, False)
-        with tracking_steps(account.name):
+        with tracking_steps(account.name), excel_copies_later(account.name):
             refresh_account(account=account)
         _last_update = (account.name, True)
     finally:

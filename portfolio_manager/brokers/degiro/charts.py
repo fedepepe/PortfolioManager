@@ -25,6 +25,7 @@ from portfolio_manager.storage.queries import (
     query_degiro_hist,
     query_degiro_hist_products,
     query_fx_pairs_read,
+    query_products,
     save_fx_pairs_read,
 )
 
@@ -100,10 +101,14 @@ def fetch_charts(
     since: date | None = None,
 ):
     """Download the charts of the products into the database, over ten years; with since, the products with a stored
-    history over the shortest period covering it (see chart_period): their older stored days are kept.
+    history over the shortest period covering it (see chart_period): their older stored days are kept. With since (an
+    update), their chart ids are those of the stored product details (refreshed earlier in the update, for the
+    products of the account), if all are stored; otherwise, and without since, Degiro is asked for them.
     """
     if degiro_conn is None:
         degiro_conn = get_degiro_connection()
+    if product_info_df is None and since is not None:
+        product_info_df = _stored_product_info(product_ids)
     if product_info_df is None:
         product_info_df = fetch_product_info(degiro_conn=degiro_conn, product_ids=product_ids)
     user_token = degiro_conn.get_client_details()['data']['id']
@@ -161,6 +166,12 @@ CHART_PERIODS = [
     (Interval.P3Y, 3 * 365),
     (Interval.P5Y, 5 * 365),
 ]
+
+
+def _stored_product_info(product_ids: list[int]) -> pd.DataFrame | None:
+    # the stored details of the products (their chart ids), None unless all of them are stored
+    stored = query_products(product_id=product_ids)
+    return stored if set(product_ids) <= set(stored['id']) else None
 
 
 def chart_period(since: date) -> Interval:

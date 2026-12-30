@@ -96,6 +96,36 @@ def test_the_charts_stored_are_downloaded_over_the_recent_period_the_others_over
     assert periods == {101: Interval.P10Y, 102: Interval.P10Y}
 
 
+def test_an_update_takes_the_chart_ids_from_the_stored_product_details(temp_db, monkeypatch):
+    products = pd.DataFrame(
+        {'id': [1, 2], 'vwd_id': [101, 102], 'vwd_identifier_type': 'issueid', 'name': ['a', 'b']}, index=[1, 2]
+    )
+    asked, fetched = [], []
+
+    class Fetcher:
+        def __init__(self, user_token):
+            pass
+
+    class Conn:
+        def get_client_details(self):
+            return {'data': {'id': 1}}
+
+    monkeypatch.setattr(charts, 'ChartFetcher', Fetcher)
+    monkeypatch.setattr(
+        charts, 'fetch_hist_data_single', lambda chart_fetcher, vwd_id, period: fetched.append(vwd_id) or pd.DataFrame()
+    )
+    monkeypatch.setattr(
+        charts, 'fetch_product_info', lambda degiro_conn, product_ids: asked.append(product_ids) or products
+    )
+    monkeypatch.setattr(charts, 'query_products', lambda product_id: products[products['id'].isin(product_id)])
+    week_ago = date.today() - timedelta(days=7)
+    charts.fetch_charts(degiro_conn=Conn(), product_ids=[1, 2], since=week_ago)  # an update: the stored details
+    assert asked == [] and sorted(fetched) == [101, 102]
+    charts.fetch_charts(degiro_conn=Conn(), product_ids=[1, 2, 3], since=week_ago)  # 3 not stored: Degiro asked
+    charts.fetch_charts(degiro_conn=Conn(), product_ids=[1, 2])  # the full download: Degiro asked
+    assert asked == [[1, 2, 3], [1, 2]]
+
+
 def test_the_records_since_a_day_are_added_to_the_stored_ones(temp_db, monkeypatch):
     account = add_account('Portfolio CHF', Brokers.DEGIRO, currency='CHF')
     old = pd.DataFrame(

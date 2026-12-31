@@ -362,6 +362,31 @@ class DegiroDownload(Base):
     full_at = Column(DateTime)
 
 
+# The countries of the holdings of the funds held (market_data.fund_countries), from their issuers or justETF
+class FundCountry(Base):
+    """Weight of a country in the holdings of a fund (by ISIN), as a fraction: Other is the part whose country is not
+    known (the part justETF does not give by country).
+    """
+
+    __tablename__ = 'fund_countries'
+    isin = Column(String, primary_key=True)
+    country = Column(String, primary_key=True)
+    weight = Column(Float, nullable=False)
+
+
+class FundCountriesFetch(Base):
+    """When the countries of a fund were last fetched, whether they were found, where (the issuer, or justETF), and
+    the date of the holdings they are computed from (None if not given).
+    """
+
+    __tablename__ = 'fund_countries_fetches'
+    isin = Column(String, primary_key=True)
+    fetched_at = Column(DateTime, nullable=False)
+    found = Column(Boolean, nullable=False)
+    holdings_date = Column(Date)
+    source = Column(String)
+
+
 # The currency pairs the last update of each account computed its exchange rates from (its next update downloads them)
 class FxPairsRead(Base):
     """The currency pairs read by the last successful update of an account (e.g. EUR/CHF, USD/CHF; none if it converted

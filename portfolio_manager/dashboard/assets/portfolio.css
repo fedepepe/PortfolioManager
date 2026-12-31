@@ -1,6 +1,8 @@
 /* Portfolio page: the figures in a grid, grouped by topic.
    Two cards per row (laptop): NAV and metrics, the four pies two by two, correlations and the instrument search.
-   On wide screens, four per row: the NAV (two slots), metrics and correlations; the four pies; the search across. */
+   On wide screens, a grid of 24 columns: the NAV (12), metrics and correlations (6 each); the pies of the portfolio,
+   risk and asset class allocations (5 each) and the geography (9: its pie and its legend of two columns); the search
+   across. */
 
 .pf-grid {
     display: grid;
@@ -12,35 +14,41 @@
 
 @media (min-width: 2000px) {
     .pf-grid {
-        grid-template-columns: repeat(4, minmax(0, 1fr));
+        grid-template-columns: repeat(24, minmax(0, 1fr));
     }
 
     .pf-nav {
-        grid-column: span 2;
+        grid-column: span 12;
         order: 1;
     }
 
     .pf-metrics {
+        grid-column: span 6;
         order: 2;
     }
 
     .pf-corr {
+        grid-column: span 6;
         order: 3;
     }
 
     .pf-alloc {
+        grid-column: span 5;
         order: 4;
     }
 
     .pf-risk {
+        grid-column: span 5;
         order: 5;
     }
 
     .pf-classes {
+        grid-column: span 5;
         order: 6;
     }
 
     .pf-geo {
+        grid-column: span 9;
         order: 7;
     }
 
@@ -68,4 +76,12 @@
 .pf-fill .dash-graph {
     flex: 1 1 auto;
     min-height: 450px; /* plotly's default height, when the row is not taller */
+}
+
+/* the switch of the geography pie (countries or regions), in the bottom right corner of its card, next to the
+   footnote in the chart's bottom margin */
+.pf-geo-switch {
+    position: absolute;
+    right: 1.25rem;
+    bottom: 1.25rem;
 }

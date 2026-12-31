@@ -90,7 +90,8 @@ runs; the brokers' data is downloaded only with the **Update** button (Portfolio
 prices of a newer trading day are available. The Yahoo Finance data of the listings in use (allocations, benchmarks,
 portfolios, the instruments of the Tactical Asset Allocation research, then the catalog from the most traded) is brought
 up to date in the background while the server runs: the prices of a trading day count as final from 08:00 of the next
-day. The interest rates of the research (ECB, SNB, Bank of England, BIS, US Treasury yields) are updated once a day.
+day. The interest rates of the research (ECB, SNB, Bank of England, BIS, US Treasury yields) are updated once a day,
+and the countries of the funds of the portfolios once a month (see *Data*).
 **Run backtest** (Strategic Asset Allocation page) offers to download the new prices of its instruments first. The
 downloads started from the dashboard (Update, Connect, Run backtest, ...) come first: the background update pauses
 until they end.
@@ -250,7 +251,24 @@ listing is what Yahoo reports (the ISIN of a fund is the Degiro one, see *Mappin
 instrument is searched once; then each **Update** downloads only the new days of the portfolio and benchmark
 instruments, and checks the last stored days again: if Yahoo changed them (a split, a correction), the whole history
 of the listing is downloaded again. The adjusted close is computed from the close and the dividends, as Yahoo computes
-it. Prices quoted in hundredths of a currency (pence: `GBp`) are converted. Degiro cash movements are recognized by their descriptions, which are in Italian (the language of
+it. Prices quoted in hundredths of a currency (pence: `GBp`) are converted.
+
+The geography allocation of the Portfolio page spreads each fund over the countries of its holdings: from the issuer's
+daily holdings list for iShares, SPDR and Xtrackers funds (every holding with its country of risk, the cash and
+derivatives left out; addresses from the MIT-licensed
+[ucits-etf-issuer-holdings](https://pypi.org/project/ucits-etf-issuer-holdings) library,
+`portfolio_manager/market_data/issuers.py`), from the fund's profile on [justETF](https://www.justetf.com) for the
+other funds or when the issuer's list cannot be read (its full country list, and the date of the holdings: the part it
+does not break down by country counts as Unknown). Vanguard's and Global X's lists give mostly the country of
+incorporation (the Cayman Islands, Bermuda) rather than of the risk: their funds' countries come from justETF (a choice
+to review). A bond or stock held directly counts in the country of its ISIN. The
+countries of every ETF of the connected accounts (past holdings included) are fetched by the dashboard server in the
+background, one fund at a time, when a fund has none yet and again every 30 days, and stored in the database
+(`portfolio_manager/market_data/fund_countries.py`). A switch shows the allocation by region instead: MSCI's developed
+markets (the euro countries as the Euro Area), every other country an emerging market
+(`portfolio_manager/analytics/countries.py`).
+
+Degiro cash movements are recognized by their descriptions, which are in Italian (the language of
 the accounts): see `portfolio_manager/backtest/workflows.py`.
 
 ## Code layout

@@ -12,6 +12,10 @@ that stored new data, the candidates computed today for the allocations are comp
 The interest rates of the research (market_data.rates) are updated once a day, from FINAL_HOUR (again after RETRY_AFTER
 when a download failed).
 
+The countries of the funds of the portfolios (their holdings, past ones included) are fetched from their issuers or
+justETF when a fund has none yet and again every month (market_data.fund_countries): for the geography allocation of
+the Portfolio page.
+
 The brokers' data (Degiro, Interactive Brokers) is not downloaded here (Update button of the Portfolio page).
 
 The downloads started from the dashboard come first: while one runs (inside user_download), the background update waits
@@ -35,6 +39,7 @@ from portfolio_manager.analytics.instruments import (
 from portfolio_manager.analytics.saa import clear_day_cache
 from portfolio_manager.config.accounts import Brokers, list_accounts
 from portfolio_manager.market_data.freshness import FINAL_HOUR, due_listings, latest_final_day, update_listing
+from portfolio_manager.market_data.fund_countries import due_funds, update_fund_countries
 from portfolio_manager.market_data.rates import update_rates
 from portfolio_manager.market_data.yahoo import is_yahoo_reachable
 from portfolio_manager.storage.files import excel_copies_later
@@ -113,6 +118,7 @@ class BackgroundUpdater:
         self._rates_checked: datetime | None = None  # last update of the interest rates
         self._rates_failed = False  # a series of the last update was not downloaded
         self._full_attempts: dict[str, datetime] = {}  # last full Degiro download tried, by account
+        self._countries_attempts: dict[str, datetime] = {}  # last fetch of the countries of a fund tried, by ISIN
         self._lock = threading.Lock()  # one pass at a time
         self._thread: threading.Thread | None = None
         self._user_downloads = 0  # downloads started from the dashboard, running now
@@ -158,6 +164,10 @@ class BackgroundUpdater:
                 self.full_degiro_downloads()
             except Exception:
                 logger.exception('Full download of the Degiro records failed')
+            try:
+                self.update_fund_countries()
+            except Exception:
+                logger.exception('Update of the countries of the funds failed')
             time.sleep(CHECK_EVERY)
 
     def run_pass(self, now: datetime | None = None) -> int:
@@ -220,6 +230,26 @@ class BackgroundUpdater:
         self._rates_checked, self._rates_failed = now, bool(results.get('failed'))
         return True
 
+    def update_fund_countries(self, now: datetime | None = None) -> dict[str, int]:
+        """Fetch the countries of the funds of the connected accounts (past holdings included) that have none yet or
+        whose countries are a month old (not those whose fetch was tried in the last RETRY_AFTER), after the downloads
+        started from the dashboard; returns how many were found, not found and failed.
+        """
+        now = now or datetime.now()
+        funds = account_funds()
+        due = {
+            isin: funds[isin]
+            for isin in due_funds(list(funds), now)
+            if now - self._countries_attempts.get(isin, datetime.min) >= RETRY_AFTER
+        }
+        if not due:
+            return {}
+        for isin in due:
+            self._countries_attempts[isin] = now
+        results = update_fund_countries(due, now, before_each=self._wait_for_user_downloads)
+        logger.info('Countries of %d funds fetched: %s', len(due), results)
+        return results
+
     def full_degiro_downloads(self, now: datetime | None = None) -> list[str]:
         """Download the Degiro records of the connected Degiro accounts over the full ten years, once every
         FULL_DOWNLOAD_EVERY (an update downloads only the recent ones; this picks up Degiro's corrections of older
@@ -278,3 +308,20 @@ def status_text(status: UpdateStatus) -> str:
     if status.missing:
         text += f'; {status.missing:,} listings without it yet, tried again later'
     return text
+
+
+def account_funds() -> dict[str, str | None]:
+    """The ETFs of the connected accounts, held now or in the past: ISIN and name (None if not known)."""
+    from portfolio_manager.brokers.base import broker_adapter
+
+    funds = {}
+    for account in list_accounts():
+        if account.currency is None:  # not connected yet
+            continue
+        instruments = broker_adapter(account).instruments(account)
+        etfs = instruments.loc[(instruments['product_type'] == 'ETF') & instruments['isin'].notna()]
+        names = etfs['name'] if 'name' in etfs.columns else [None] * len(etfs)
+        for isin, name in zip(etfs['isin'], names, strict=True):
+            if not funds.get(isin):
+                funds[isin] = name if isinstance(name, str) and name else None
+    return dict(sorted(funds.items()))

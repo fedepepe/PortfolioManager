@@ -10,6 +10,7 @@ import plotly.graph_objects as go
 from dash import Input, Output, State, callback, ctx, dcc, html, no_update
 from dash.exceptions import PreventUpdate
 
+from portfolio_manager.analytics.countries import OTHER_COUNTRIES
 from portfolio_manager.analytics.instruments import prices_to_base_curr
 from portfolio_manager.analytics.metrics import PerfDataTabs
 from portfolio_manager.analytics.price_updates import user_download
@@ -44,7 +45,7 @@ from portfolio_manager.dashboard.data_service import (
     missing_data,
     update_account,
 )
-from portfolio_manager.dashboard.portfolio_data import UNKNOWN, AllocationRiskLabels, PortfolioData
+from portfolio_manager.dashboard.portfolio_data import UNKNOWN, AllocationRiskLabels, PortfolioData, geography
 from portfolio_manager.market_data.history import (
     listing_currencies,
     load_adjusted_closes,
@@ -64,8 +65,30 @@ UPDATE_COLOR = 'primary'  # Update button: nothing new to download
 UPDATE_AVAILABLE_COLOR = 'warning'  # Update button: the prices of a later trading day are final
 UPDATE_STATUS_REFRESH = 60_000  # milliseconds between two refreshes of Update and of the time of the last update
 UPDATE_STEP_REFRESH = 1_000  # milliseconds between two readings of the step of a running update
-# legend of the pie charts on their right: the pie keeps its size whatever the length of the legend
+# legend of the pie charts on their right: the pie keeps its size whatever the length of the legend; as tall as the pie
+# at most (it scrolls beyond: 12 rows fit)
 PIE_LEGEND = dict(orientation='v', x=1.02, xanchor='left', y=0.5, yanchor='middle')
+PIE_LEGEND_ROWS = 12  # entries a legend shows in one column (more scroll): a longer one in columns
+# in as many columns as fit (two to three), with the font of the other legends
+TWO_COLUMN_PIE_LEGEND = dict(PIE_LEGEND, orientation='h', entrywidth=100, itemwidth=30)
+# narrow sides (the legend's grows to fit it), and a plot area 245 pixels high (of 450): every pie as large as the
+# height allows, the same in every card of a row (a pie limited by the width of its card would be smaller)
+PIE_MARGIN = dict(l=20, r=20, t=110, b=95)
+PIE_TEXT_MIN = 10  # font size of the labels of the slices: those that do not fit inside theirs are hidden
+
+
+def pie_layout(title: str, legend: dict = PIE_LEGEND, **kwargs) -> go.Layout:
+    """Layout of the pies of the page: the same margins, and the labels inside the slices (hidden where they do not fit:
+    a label outside would shrink the pie), so that the pies of a row have the same size whatever their labels.
+    """
+    return go.Layout(
+        title=dict(text=title),
+        legend=legend,
+        template=LAYOUT_TEMPLATE,
+        margin=PIE_MARGIN,
+        uniformtext=dict(minsize=PIE_TEXT_MIN, mode='hide'),
+        **kwargs,
+    )
 
 
 # DASHBOARD
@@ -80,6 +103,15 @@ def figure_card(graph_id: str, position: str, windows: bool = False, fill: bool 
         graph = dcc.Graph(id=graph_id, figure=get_fig_empty(), responsive=True if fill else 'auto')
         card = loading_wrapper(card_wrapper(graph))
     return html.Div(card, className=f'pf-card {position}')
+
+
+def geography_card() -> html.Div:
+    """The geography pie in its card, with the switch between its countries and its regions in the card's bottom right
+    corner (next to the footnote: the card keeps the height of the other pies).
+    """
+    graph = dcc.Graph(id='fig_geography', figure=get_fig_empty(), responsive='auto')
+    switch = dbc.Switch(id='geography-regions', label='Regions', value=False, className='pf-geo-switch mb-0')
+    return html.Div(card_wrapper([loading_wrapper(graph), switch]), className='pf-card pf-geo')
 
 
 def build_content_portfolio(account: Account):
@@ -131,7 +163,7 @@ def build_content_portfolio(account: Account):
                         figure_card('fig_comp', 'pf-alloc'),
                         figure_card('fig_risk_contrib', 'pf-risk'),
                         figure_card('fig_asset_classes', 'pf-classes'),
-                        figure_card('fig_geography', 'pf-geo'),
+                        geography_card(),
                         figure_card('fig_corr', 'pf-corr pf-fill', fill=True),
                         html.Div(
                             card_wrapper(
@@ -198,9 +230,10 @@ def get_fig_allocation(pf_data: PortfolioData) -> go.Figure:
                 direction='clockwise',
                 hole=0.4,
                 sort=False,
+                textposition='inside',
             )
         ],
-        layout=go.Layout(title=dict(text='Portfolio allocation'), legend=PIE_LEGEND, template=LAYOUT_TEMPLATE),
+        layout=pie_layout('Portfolio allocation'),
     )
 
 
@@ -255,27 +288,45 @@ def get_fig_risk_contrib(pf_data: PortfolioData) -> go.Figure:
                 direction='clockwise',
                 hole=0.4,
                 sort=False,
+                textposition='inside',
             )
         ],
-        layout=go.Layout(title=dict(text='Risk allocation'), legend=PIE_LEGEND, template=LAYOUT_TEMPLATE),
+        layout=pie_layout('Risk allocation'),
     )
 
 
 # GEOGRAPHY AND ASSET CLASSES PIE CHARTS
 UNKNOWN_COLOR = '#7f7f7f'  # the Unknown slice, grey
+OTHER_COUNTRIES_COLOR = '#4b5563'  # the Other countries slice, dark grey (the palette's colors are for the countries)
+# colors of the slices: Plotly's ten, then ten lighter ones (Pastel without its grey), for the countries
+BREAKDOWN_PALETTE = px.colors.qualitative.Plotly + px.colors.qualitative.Pastel[:10]
 
 
 GEOGRAPHY_FOOTNOTE = 'Breakdown of the invested part only'
+
+
+def geography_footnote(holdings_dates: list, sources: list[str]) -> str:
+    """The footnote of the geography pie: where the countries of the funds come from and the months of their holdings,
+    if any.
+    """
+    if not holdings_dates:
+        return GEOGRAPHY_FOOTNOTE
+    first, last = holdings_dates[0], holdings_dates[-1]
+    if (first.year, first.month) == (last.year, last.month):
+        months = f'{last:%b %Y}'
+    elif first.year == last.year:
+        months = f'{first:%b}–{last:%b %Y}'
+    else:
+        months = f'{first:%b %Y}–{last:%b %Y}'
+    return f'{GEOGRAPHY_FOOTNOTE}<br>Fund countries: {", ".join(sources)}<br>Holdings of {months}'
 
 
 def get_fig_breakdown(table: pd.DataFrame, title: str, footnote: str | None = None) -> go.Figure:
     """Weights by region or asset class (see portfolio_data.breakdown), with the instruments of each slice; the
     footnote, if any, in the bottom margin of the chart (the card keeps the height of the others).
     """
-    colors = [
-        UNKNOWN_COLOR if label == UNKNOWN else px.colors.qualitative.Plotly[n % len(px.colors.qualitative.Plotly)]
-        for n, label in enumerate(table.index)
-    ]
+    fixed = {UNKNOWN: UNKNOWN_COLOR, OTHER_COUNTRIES: OTHER_COUNTRIES_COLOR}
+    colors = [fixed.get(label, BREAKDOWN_PALETTE[n % len(BREAKDOWN_PALETTE)]) for n, label in enumerate(table.index)]
     return go.Figure(
         data=[
             go.Pie(
@@ -287,12 +338,12 @@ def get_fig_breakdown(table: pd.DataFrame, title: str, footnote: str | None = No
                 direction='clockwise',
                 hole=0.4,
                 sort=False,
+                textposition='inside',
             )
         ],
-        layout=go.Layout(
-            title=dict(text=title),
-            legend=PIE_LEGEND,
-            template=LAYOUT_TEMPLATE,
+        layout=pie_layout(
+            title,
+            legend=TWO_COLUMN_PIE_LEGEND if len(table) > PIE_LEGEND_ROWS else PIE_LEGEND,
             annotations=[
                 dict(
                     text=footnote,
@@ -302,6 +353,7 @@ def get_fig_breakdown(table: pd.DataFrame, title: str, footnote: str | None = No
                     y=0,
                     xanchor='left',
                     yanchor='top',
+                    align='left',  # its lines (a text of several lines is centered by default)
                     yshift=-20,
                     showarrow=False,
                     font=dict(size=12, color='rgba(242, 245, 250, 0.6)'),
@@ -378,7 +430,6 @@ def render_cum_returns(account_name: str, data_version, window: str | None) -> t
     Output('fig_comp', 'figure'),
     Output('fig_corr', 'figure'),
     Output('fig_risk_contrib', 'figure'),
-    Output('fig_geography', 'figure'),
     Output('fig_asset_classes', 'figure'),
     Output('table_perf', 'children'),
     Output('portfolio-message', 'children'),
@@ -400,7 +451,7 @@ def render_portfolio(account_name: str, data_version) -> tuple:
     if missing is not None:
         not_connected = account is None or account.currency is None
         return (
-            *([get_fig_empty()] * 5),
+            *([get_fig_empty()] * 4),
             None,
             dbc.Alert(missing, color='info', className='mt-4'),
             {'display': 'none'},
@@ -414,11 +465,33 @@ def render_portfolio(account_name: str, data_version) -> tuple:
         get_fig_allocation(pf_data),
         get_fig_corr(pf_data),
         get_fig_risk_contrib(pf_data),
-        get_fig_breakdown(pf_data.geography_df, 'Geography allocation', GEOGRAPHY_FOOTNOTE),
         get_fig_breakdown(pf_data.asset_classes_df, 'Asset class allocation'),
     )
     figs = (with_ui_revision(fig, account_name) for fig in figs)
     return *figs, get_table_perf(pf_data), None, {}, False, *update_status(account)
+
+
+# draw the geography pie, by country or by region (the switch in its card)
+@callback(
+    Output('fig_geography', 'figure'),
+    Input('dropdown-portfolio', 'value'),
+    Input('store-data-version', 'data'),
+    Input('geography-regions', 'value'),
+)
+def render_geography(account_name: str, data_version, regions: bool) -> go.Figure:
+    """The geography allocation of the invested part of the account, by country (the largest) or by region; the
+    countries of the funds read again at each drawing (the background update fetches them).
+    """
+    account = get_account(account_name)
+    if missing_data(account, NO_DATA_HINT) is not None:
+        return get_fig_empty()
+    geo = geography(get_portfolio_data(account).holdings_df)
+    fig = get_fig_breakdown(
+        geo.regions if regions else geo.countries,
+        'Geography allocation',
+        geography_footnote(geo.holdings_dates, geo.sources),
+    )
+    return with_ui_revision(fig, account_name, 'regions' if regions else 'countries')
 
 
 def update_status(account: Account) -> tuple[str, str, str]:

@@ -2,24 +2,7 @@ import pandas as pd
 import pytest
 
 import portfolio_manager.storage.queries as sql
-from portfolio_manager.dashboard.portfolio_data import UNKNOWN, breakdown, classify_holdings, isin_region
-
-
-@pytest.mark.parametrize(
-    'isin, asset_class, region',
-    [
-        ('IT0005363111', 'Fixed Income', 'Euro Area'),  # an Italian government bond
-        ('DE0001102580', 'Fixed Income', 'Euro Area'),
-        ('CH0012032048', 'Equity', 'Switzerland'),
-        ('GB00B03MLX29', 'Equity', 'UK'),
-        ('US0378331005', 'Equity', 'North America'),  # a US stock: North America, as in the ETF regions
-        ('US912810TM09', 'Fixed Income', 'United States'),  # a US Treasury: the market of the bonds
-        ('XS1234567890', 'Fixed Income', UNKNOWN),  # an international ISIN: no country
-        (None, 'Equity', UNKNOWN),
-    ],
-)
-def test_region_of_a_bond_or_stock_from_its_isin(isin, asset_class, region):
-    assert isin_region(isin, asset_class) == region
+from portfolio_manager.dashboard.portfolio_data import UNKNOWN, breakdown, classify_holdings
 
 
 def test_holdings_classified(temp_db):
@@ -41,12 +24,13 @@ def test_holdings_classified(temp_db):
     )
     types = pd.Series({1: 'ETF', 2: 'BOND', 3: 'ETF', 4: 'ETF'})  # FUND: an ETF that is not classified
     table = classify_holdings(holdings, types)
-    assert table[['asset_class', 'region']].values.tolist() == [
-        ['Equity', 'Global'],
-        ['Fixed Income', 'Euro Area'],
-        ['Equity', UNKNOWN],
-        [UNKNOWN, UNKNOWN],
+    assert table[['asset_class', 'product_type']].values.tolist() == [
+        ['Equity', 'ETF'],
+        ['Fixed Income', 'BOND'],  # a bond held directly: its class from its product type
+        ['Equity', 'ETF'],
+        [UNKNOWN, 'ETF'],
     ]
+    assert table['isin'].tolist() == holdings['isin'].tolist()  # for its countries (see test_fund_countries)
 
 
 def test_breakdowns_largest_first_cash_then_unknown_last():

@@ -209,6 +209,19 @@ def _alerts_by_currency(connection: Connection):
         connection.execute(insert, {**alert, 'currency': listing_currency(alert['ticker'])})
 
 
+def _fund_countries_source(connection: Connection):
+    # version 11: where the countries of a fund come from (its issuer or justETF): those saved before are justETF's, and
+    # fetched again at the next pass of the background update (from the issuers that list them)
+    tables = inspect(connection).get_table_names()
+    if 'fund_countries_fetches' not in tables:
+        return
+    columns = [c['name'] for c in inspect(connection).get_columns('fund_countries_fetches')]
+    if 'source' not in columns:
+        connection.execute(text('ALTER TABLE fund_countries_fetches ADD COLUMN source VARCHAR'))
+        connection.execute(text("UPDATE fund_countries_fetches SET source = 'justETF' WHERE found"))
+        connection.execute(text("UPDATE fund_countries_fetches SET fetched_at = '2000-01-01 00:00:00'"))
+
+
 # version -> step upgrading the database from the previous version
 UPGRADE_STEPS: dict[int, Callable[[Connection], None]] = {
     2: _accounts_from_code,
@@ -220,6 +233,7 @@ UPGRADE_STEPS: dict[int, Callable[[Connection], None]] = {
     8: _no_yahoo_isin,
     9: _etf_sub_classes,
     10: _alerts_by_currency,
+    11: _fund_countries_source,
 }
 # steps that free much space: the database file is compacted after them
 COMPACT_AFTER = {4}

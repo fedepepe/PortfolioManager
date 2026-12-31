@@ -35,6 +35,8 @@ from portfolio_manager.storage.models import (
     DegiroYahooMap,
     EtfCatalogEntry,
     EtfClass,
+    FundCountriesFetch,
+    FundCountry,
     FxPairsRead,
     IbkrFlexReport,
     IndexChange,
@@ -938,6 +940,42 @@ def save_fx_pairs_read(account_name: str, pairs: list[str]):
             session.add(row)
         row.pairs, row.saved_at = ','.join(sorted(pairs)), datetime.now()
         _commit(session, message=f'currency pairs read by {account_name}')
+
+
+def query_fund_countries(isins: list[str]) -> pd.DataFrame:
+    """Weights of the countries of the funds (isin, country, weight: a fraction), the largest first in each fund."""
+    stmt = (
+        select(FundCountry.isin, FundCountry.country, FundCountry.weight)
+        .where(FundCountry.isin.in_(isins))
+        .order_by(FundCountry.isin, FundCountry.weight.desc())
+    )
+    return pd.read_sql(stmt, engine)
+
+
+def query_fund_countries_fetches(isins: list[str]) -> pd.DataFrame:
+    """The last fetch of the countries of each fund (by ISIN: fetched_at, found, holdings_date, source); the funds never
+    fetched are left out.
+    """
+    stmt = select(*FundCountriesFetch.__table__.columns).where(FundCountriesFetch.isin.in_(isins))
+    return pd.read_sql(stmt, engine, parse_dates=['fetched_at', 'holdings_date']).set_index('isin')
+
+
+def save_fund_countries(
+    isin: str, weights: dict[str, float] | None, holdings_date: date | None, fetched_at: datetime, source: str | None
+):
+    """Save the countries of a fund in place of its previous ones (weights None: none found for it, the previous ones
+    are kept), where they come from and when they were fetched.
+    """
+    with SessionLocal() as session:
+        if weights is not None:
+            session.execute(delete(FundCountry).where(FundCountry.isin == isin))
+            session.add_all(FundCountry(isin=isin, country=c, weight=w) for c, w in weights.items())
+        fetch = session.get(FundCountriesFetch, isin) or FundCountriesFetch(isin=isin)
+        fetch.fetched_at, fetch.found = fetched_at, weights is not None
+        if weights is not None:
+            fetch.holdings_date, fetch.source = holdings_date, source
+        session.merge(fetch)
+        session.commit()
 
 
 def query_degiro_hist_products(product_ids: list[int]) -> set[int]:

@@ -107,3 +107,15 @@ def test_update_market_data_is_disabled_while_it_downloads():
         'runningOff': {'button-update-markets.disabled': False},
     }
 
+
+def test_the_cells_keep_their_small_size_whatever_the_page_width():
+    from portfolio_manager.dashboard import markets_page
+
+    instruments = [MarketInstrument('G', 'One', 'ONE'), MarketInstrument('G', 'Two', 'TWO')]
+    periods = pd.period_range(end=pd.Period(TODAY, 'M'), periods=12, freq='M')
+    fig = get_fig_market_returns(pd.DataFrame(0.01, index=['ONE', 'TWO'], columns=periods), pd.Series(0.1), instruments)
+    assert fig.layout.autosize is False
+    plot_width = fig.layout.width - fig.layout.margin.l - fig.layout.margin.r
+    months = fig.layout.xaxis.domain[1] - fig.layout.xaxis.domain[0]
+    assert months * plot_width == pytest.approx(12 * markets_page.CELL_WIDTH)
+    assert fig.layout.height == 3 * markets_page.ROW_HEIGHT + markets_page.TOP_MARGIN + 10  # a title row and two rows

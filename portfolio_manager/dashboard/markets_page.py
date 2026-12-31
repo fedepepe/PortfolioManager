@@ -1,6 +1,7 @@
 """Markets page: monthly returns of sectors, world indices, bonds, commodities, currencies and crypto."""
 
 import math
+import re
 
 import dash_bootstrap_components as dbc
 import numpy as np
@@ -17,7 +18,13 @@ from portfolio_manager.storage.queries import query_market_instruments
 
 # red for losses, white at 0%, green for gains
 COLOR_SCALE = [[0.0, 'rgb(215, 25, 28)'], [0.5, 'rgb(255, 255, 255)'], [1.0, 'rgb(26, 150, 65)']]
-ROW_HEIGHT = 24  # pixels
+# the cells as small as their text allows (pixels): a month's return (e.g. +12.3%), the total, and a row
+CELL_WIDTH = 58
+TOTAL_WIDTH = 100  # its title too: Last 12 months
+ROW_HEIGHT = 22
+COLORBAR_SPACE = 70  # the color scale of the months, between the two tables, and that of the totals at the right
+LABEL_CHAR_WIDTH = 7  # the instruments' names at the left (12-pixel font): their space from the longest one
+TOP_MARGIN = 60  # the months' titles
 TOTAL_COLUMN = 'Last 12 months'
 
 
@@ -51,7 +58,15 @@ def get_fig_market_returns(returns: pd.DataFrame, totals: pd.Series, instruments
     monthly, total = np.array(monthly, dtype=float), np.array(total, dtype=float)
     month_labels = [p.strftime('%b %y') for p in columns]
 
-    fig = make_subplots(rows=1, cols=2, shared_yaxes=True, column_widths=[0.86, 0.14], horizontal_spacing=0.08)
+    months_width = CELL_WIDTH * len(columns)
+    plot_width = months_width + COLORBAR_SPACE + TOTAL_WIDTH
+    fig = make_subplots(
+        rows=1,
+        cols=2,
+        shared_yaxes=True,
+        column_widths=[months_width, TOTAL_WIDTH],
+        horizontal_spacing=COLORBAR_SPACE / plot_width,
+    )
     for col, values, x, colorbar_x in [(1, monthly, month_labels, None), (2, total, [TOTAL_COLUMN], 1.0)]:
         limit = scale_limit(values)
         domain = fig.layout[f'xaxis{"" if col == 1 else col}'].domain
@@ -75,6 +90,7 @@ def get_fig_market_returns(returns: pd.DataFrame, totals: pd.Series, instruments
                     'tickformat': '+.0%',
                     'thickness': 12,
                     'len': 0.6,
+                    'xpad': 4,
                 },
             ),
             row=1,
@@ -82,10 +98,15 @@ def get_fig_market_returns(returns: pd.DataFrame, totals: pd.Series, instruments
         )
     fig.update_yaxes(autorange='reversed', showgrid=False, ticklabelstandoff=10)  # space before the table
     fig.update_xaxes(side='top', showgrid=False)
+    # a fixed size: the cells keep their width whatever the width of the page (the names at the left grow their margin
+    # if longer than estimated)
+    left = LABEL_CHAR_WIDTH * max((len(re.sub('<[^>]+>', '', label)) for label in labels), default=0) + 20
     fig.update_layout(
         template=LAYOUT_TEMPLATE,
-        height=ROW_HEIGHT * len(labels) + 120,
-        margin={'l': 10, 'r': 40, 't': 60, 'b': 10},
+        autosize=False,
+        width=left + plot_width + COLORBAR_SPACE,
+        height=ROW_HEIGHT * len(labels) + TOP_MARGIN + 10,
+        margin={'l': left, 'r': COLORBAR_SPACE, 't': TOP_MARGIN, 'b': 10},
     )
     return fig
 

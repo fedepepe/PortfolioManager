@@ -52,8 +52,12 @@ def test_month_without_close_has_no_return_and_the_total_ends_at_the_last_close(
 def test_market_returns_in_the_order_of_the_instruments(temp_db, monkeypatch):
     sql.save_market_instruments([MarketInstrument('G', 'One', 'ONE'), MarketInstrument('G', 'Two', 'TWO')])
     series = closes_by_month({'2026-10': 100.0, '2026-11': 105.0})
-    monkeypatch.setattr(markets, 'load_adjusted_closes', lambda tickers: pd.DataFrame({'TWO': series}))
+    starts = []
+    monkeypatch.setattr(
+        markets, 'load_adjusted_closes', lambda tickers, start: starts.append(start) or pd.DataFrame({'TWO': series})
+    )
     returns, totals, last_day = markets.market_returns(today=date(2026, 11, 30))
+    assert starts == [date(2025, 11, 1)]  # from the month before the first one shown (Dec 2025)
     assert list(returns.index) == ['ONE', 'TWO'] and returns.loc['ONE'].isna().all()
     assert returns.loc['TWO', pd.Period('2026-11', 'M')] == pytest.approx(0.05)
     assert last_day == series.index[-1]

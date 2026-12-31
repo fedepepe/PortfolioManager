@@ -585,9 +585,12 @@ def adjusted_close(history: pd.DataFrame) -> pd.Series:
     return close.mul(later_factors).dropna()
 
 
-def load_adjusted_closes(tickers: list[str]) -> pd.DataFrame:
-    """Stored adjusted closes of listings: date x ticker, in the currency of each listing (see major_currency)."""
-    df = query_yahoo_prices(tickers, columns=['close', 'dividend', 'capital_gain'])
+def load_adjusted_closes(tickers: list[str], start: date | None = None) -> pd.DataFrame:
+    """Stored adjusted closes of listings: date x ticker, in the currency of each listing (see major_currency); from a
+    day on if given (the returns between two days from it on are the same: the distributions before it do not change
+    them).
+    """
+    df = query_yahoo_prices(tickers, start=start, columns=['close', 'dividend', 'capital_gain'])
     closes = {t: adjusted_close(group.set_index('date')) for t, group in df.groupby('ticker', sort=False)}
     return pd.DataFrame(closes).reindex(columns=[t for t in tickers if t in closes])
 

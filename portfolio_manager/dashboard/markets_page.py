@@ -90,21 +90,17 @@ def get_fig_market_returns(returns: pd.DataFrame, totals: pd.Series, instruments
     return fig
 
 
-def build_fig_market_returns() -> go.Figure:
-    """The tables of the stored market data."""
-    returns, totals, _ = market_returns()
-    return get_fig_market_returns(returns, totals, query_market_instruments())
-
-
-def last_close_text() -> str:
-    """When the stored market data ends."""
-    _, _, last_day = market_returns()
-    return f'Last close: {last_day:%d %b %Y}' if last_day is not None else 'No market data yet: press Update'
+def market_tables() -> tuple[go.Figure, str]:
+    """The tables of the stored market data, and when it ends (the stored closes read once for both)."""
+    returns, totals, last_day = market_returns()
+    text = f'Last close: {last_day:%d %b %Y}' if last_day is not None else 'No market data yet: press Update'
+    return get_fig_market_returns(returns, totals, query_market_instruments()), text
 
 
 # DASHBOARD
 def build_content_markets() -> html.Div:
     """Layout of the Markets page (the stored data; Update downloads the new days)."""
+    figure, last_close = market_tables()
     return html.Div(
         dbc.Card(
             dbc.CardBody(
@@ -125,7 +121,7 @@ def build_content_markets() -> html.Div:
                             dbc.Col(
                                 [
                                     dbc.Button('Update market data', id='button-update-markets', color='primary'),
-                                    html.Div(last_close_text(), id='text-markets-status', className='text-muted mt-1'),
+                                    html.Div(last_close, id='text-markets-status', className='text-muted mt-1'),
                                 ],
                                 width=3,
                                 className='text-end',
@@ -133,7 +129,7 @@ def build_content_markets() -> html.Div:
                         ],
                         className='mb-3',
                     ),
-                    loading_wrapper(dcc.Graph(id='fig-market-returns', figure=build_fig_market_returns())),
+                    loading_wrapper(dcc.Graph(id='fig-market-returns', figure=figure)),
                 ]
             ),
             color='dark',
@@ -153,4 +149,5 @@ def update_markets(n_clicks) -> tuple[go.Figure, str]:
     with user_download():
         results = refresh_market_data()
     failed = f' ({results["failed"]} failed)' if results.get('failed') else ''
-    return build_fig_market_returns(), last_close_text() + failed
+    figure, last_close = market_tables()
+    return figure, last_close + failed

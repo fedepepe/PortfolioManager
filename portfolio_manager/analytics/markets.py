@@ -71,10 +71,13 @@ def monthly_returns(closes: pd.DataFrame, today: date, months: int = MONTHS) -> 
 
 def market_returns(today: date | None = None) -> tuple[pd.DataFrame, pd.Series, pd.Timestamp | None]:
     """Monthly returns of the instruments of the Markets page (see monthly_returns) from their stored history, in their
-    order (an instrument without history has no returns), and the day of the last stored close.
+    order (an instrument without history has no returns), and the day of the last stored close. Only the closes from
+    the month before the first one shown are read.
     """
     tickers = market_tickers()
-    closes = load_adjusted_closes(tickers).reindex(columns=tickers)
-    returns, totals = monthly_returns(closes, today or date.today())
+    today = today or date.today()
+    start = (pd.Period(today, freq='M') - MONTHS).start_time.date()
+    closes = load_adjusted_closes(tickers, start=start).reindex(columns=tickers)
+    returns, totals = monthly_returns(closes, today)
     last_day = closes.dropna(how='all').index.max() if not closes.dropna(how='all').empty else None
     return returns.reindex(tickers), totals.reindex(tickers), last_day

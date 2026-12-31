@@ -7,12 +7,18 @@ from datetime import date
 
 import pandas as pd
 
-from portfolio_manager.alerts.currency import PRICE_COLUMNS, adjusted_closes, conversion, converted_closes, needed_pairs
+from portfolio_manager.alerts.currency import PRICE_COLUMNS, conversion, converted_closes, needed_pairs
 from portfolio_manager.alerts.rules import WINDOW_MONTHS, window_extremes
 from portfolio_manager.backtest.workflows import load_backtest_data
 from portfolio_manager.brokers.base import broker_adapter
 from portfolio_manager.config.accounts import Account, list_accounts
-from portfolio_manager.market_data.history import listing_currencies, major_currency, refresh_history, refresh_info
+from portfolio_manager.market_data.history import (
+    adjusted_close,
+    listing_currencies,
+    major_currency,
+    refresh_history,
+    refresh_info,
+)
 from portfolio_manager.storage.queries import (
     add_to_watchlist,
     query_watchlist,
@@ -68,12 +74,18 @@ def watchlist_bands(day: date) -> pd.DataFrame:
     start = (pd.Timestamp(day) - pd.DateOffset(months=max(WINDOW_MONTHS), days=7)).date()
     closes = query_yahoo_prices(tickers + pairs, start=start, columns=PRICE_COLUMNS)
     info = query_yahoo_instruments(tickers)
+    # the history of each listing and pair up to the day before (split once: the closes adjusted up to then)
+    histories = {
+        t: history.set_index('date').reindex(columns=PRICE_COLUMNS)
+        for t, history in closes[closes['date'] < pd.Timestamp(day)].groupby('ticker', sort=False)
+    }
+    no_history = pd.DataFrame(columns=PRICE_COLUMNS, index=pd.DatetimeIndex([], name='date'), dtype=float)
     rows = []
     for ticker, currency in entries:
-        series = adjusted_closes(closes[closes['date'] < pd.Timestamp(day)], ticker)  # adjusted up to the day before
+        series = adjusted_close(histories.get(ticker, no_history))
         if (ticker, currency) in conversions:
             pair, factor = conversions[(ticker, currency)]
-            rates = closes.loc[closes['ticker'] == pair].set_index('date')['close'] if pair is not None else None
+            rates = histories.get(pair, no_history)['close'] if pair is not None else None
             series = converted_closes(series, factor, rates)
         else:  # currency of the listing unknown: no comparable closes
             series = series.iloc[:0]

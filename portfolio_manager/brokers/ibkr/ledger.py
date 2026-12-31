@@ -23,6 +23,7 @@ import re
 import xml.etree.ElementTree as ET
 from collections import defaultdict
 from datetime import datetime
+from functools import lru_cache
 
 import numpy as np
 import pandas as pd
@@ -55,7 +56,14 @@ SUMMARY_LEVELS = {'SUMMARY', 'ORDER', 'CLOSED_LOT', 'SYMBOL_SUMMARY', 'ASSET_SUM
 
 
 def report_rows(xmls: list[str]) -> dict[str, list[dict]]:
-    """The rows of every report by tag (attributes as text), each kept once (see the module)."""
+    """The rows of every report by tag (attributes as text), each kept once (see the module); parsed once while the
+    reports stay the same (the same rows returned: to be read only).
+    """
+    return _parsed_rows(tuple(xmls))
+
+
+@lru_cache(maxsize=4)
+def _parsed_rows(xmls: tuple[str, ...]) -> dict[str, list[dict]]:
     rows: dict[str, list[dict]] = defaultdict(list)
     seen: set[tuple] = set()
     for xml in xmls:

@@ -90,3 +90,16 @@ def test_two_tables_with_symmetric_color_scales():
     assert monthly.colorscale[0][1] == 'rgb(215, 25, 28)' and monthly.colorscale[1][1] == 'rgb(255, 255, 255)'
     assert monthly.text[1][0] == '-8.0%' and total.text[2][0] == '+35.0%'
     assert scale_limit(np.array([np.nan])) > 0  # no data: still a valid scale
+
+
+def test_update_market_data_is_disabled_while_it_downloads():
+    # the browser disables the button when the download starts and enables it again when it ends
+    from portfolio_manager.dashboard.app import app
+
+    deps = app.server.test_client().get('/_dash-dependencies').get_json()
+    update = next(d for d in deps if 'fig-market-returns.figure' in d['output'] and 'button-update-markets' in str(d))
+    assert update['running'] == {
+        'running': {'button-update-markets.disabled': True},
+        'runningOff': {'button-update-markets.disabled': False},
+    }
+

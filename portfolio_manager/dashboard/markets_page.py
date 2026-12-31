@@ -146,9 +146,10 @@ def build_content_markets() -> html.Div:
     Output('text-markets-status', 'children'),
     Input('button-update-markets', 'n_clicks'),
     prevent_initial_call=True,
+    running=[(Output('button-update-markets', 'disabled'), True, False)],  # no second click while it downloads
 )
 def update_markets(n_clicks) -> tuple[go.Figure, str]:
-    """Download the new days of the market data, then redraw the tables."""
+    """Download the new days of the market data (the button disabled until it ends), then redraw the tables."""
     with user_download():
         results = refresh_market_data()
     failed = f' ({results["failed"]} failed)' if results.get('failed') else ''

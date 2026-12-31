@@ -125,6 +125,7 @@ class BackgroundUpdater:
         self._lock = threading.Lock()  # one pass at a time
         self._thread: threading.Thread | None = None
         self._user_downloads = 0  # downloads started from the dashboard, running now
+        self.prices_version = 0  # counts the passes that stored new closes (the pages kept in the browser redraw)
         self._user_done = threading.Condition()
 
     @contextmanager
@@ -203,6 +204,7 @@ class BackgroundUpdater:
             self._attempts = {t: at for t, at in self._attempts.items() if t in still_due}  # forget the up-to-date
             if updated:
                 clear_day_cache()
+                self.prices_version += 1
             self.status = UpdateStatus(
                 finished_at=datetime.now(), updated=updated, missing=missing, final_day=latest_final_day(now)
             )

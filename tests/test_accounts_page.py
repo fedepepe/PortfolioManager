@@ -41,8 +41,16 @@ def call(client, output: str, inputs: dict, states: dict | None = None) -> dict:
     return response.get_json()['response']
 
 
+def show(client, inputs: dict, states: dict | None = None) -> dict:
+    # the sidebar's switch: the pages built (page -> layout) and the one shown
+    response = call(client, 'page-portfolio.children', inputs, states)
+    built = {k.removeprefix('page-'): v['children'] for k, v in response.items() if 'children' in v}
+    shown = [k.removeprefix('page-') for k, v in response.items() if v.get('style') == {}]
+    return {'built': built, 'shown': shown[0], 'record': response['store-pages']['data']}
+
+
 def test_without_accounts_the_page_asks_to_add_one(client):
-    page = json.dumps(call(client, 'page-content.children', {'button-portfolio.n_clicks': 1}))
+    page = json.dumps(show(client, {'button-portfolio.n_clicks': 1})['built']['accounts'])
     assert 'dropdown-new-account-broker' in page and 'input-new-account-name' in page and 'Add account' in page
 
 
@@ -129,9 +137,40 @@ def test_failed_connection_shows_the_error_without_secrets(client, credentials_f
 
 def test_start_up_shows_the_accounts_page_while_the_account_is_not_connected(client):
     add_account('Portfolio CHF', Brokers.DEGIRO)
-    assert 'accounts-list' in json.dumps(call(client, 'page-content.children', {}))
+    assert 'accounts-list' in json.dumps(show(client, {})['built']['accounts'])
     # the Portfolio button shows the Portfolio page, with a message
-    assert 'dropdown-portfolio' in json.dumps(call(client, 'page-content.children', {'button-portfolio.n_clicks': 1}))
+    assert 'dropdown-portfolio' in json.dumps(show(client, {'button-portfolio.n_clicks': 1})['built']['portfolio'])
+
+
+def test_a_page_is_kept_in_the_browser_and_built_again_only_when_its_data_changed(client, monkeypatch):
+    from portfolio_manager.analytics.price_updates import UPDATER
+
+    add_account('Portfolio CHF', Brokers.DEGIRO, currency='CHF')
+    add_account('Portfolio EUR', Brokers.DEGIRO, currency='EUR')
+    chf = {'store-account.data': 'Portfolio CHF'}
+    first = show(client, {'button-markets.n_clicks': 1}, chf)
+    assert first['shown'] == 'markets' and list(first['built']) == ['markets']
+    # the Portfolio page: built at its first visit, then only shown again
+    portfolio = show(client, {'button-portfolio.n_clicks': 1}, {**chf, 'store-pages.data': first['record']})
+    assert list(portfolio['built']) == ['portfolio'] and portfolio['record']['portfolio'] == ['Portfolio CHF']
+    record = portfolio['record']
+    again = show(client, {'button-markets.n_clicks': 2}, {**chf, 'store-pages.data': record})
+    assert again['shown'] == 'markets' and again['built'] == {}  # nothing built: the kept page is shown
+    # new closes stored in the background: Markets built again; another account: the Portfolio page built again
+    monkeypatch.setattr(UPDATER, 'prices_version', UPDATER.prices_version + 1)
+    assert list(show(client, {'button-markets.n_clicks': 3}, {**chf, 'store-pages.data': record})['built']) == [
+        'markets'
+    ]
+    eur = {'store-account.data': 'Portfolio EUR', 'store-pages.data': record}
+    assert 'Portfolio EUR' in json.dumps(show(client, {'button-portfolio.n_clicks': 2}, eur)['built']['portfolio'])
+    # the account changed on the Portfolio page itself: the kept page already shows it
+    assert call(
+        client, 'store-pages.data', {'dropdown-portfolio.value': 'Portfolio EUR'}, {'store-pages.data': record}
+    )['store-pages']['data']['portfolio'] == ['Portfolio EUR']
+    # the Accounts page: built at each visit, the others emptied (built again at their next visit)
+    accounts = show(client, {'button-accounts.n_clicks': 1}, {**chf, 'store-pages.data': record})
+    assert accounts['shown'] == 'accounts' and accounts['record'] == {}
+    assert accounts['built']['portfolio'] == [] and 'accounts-list' in json.dumps(accounts['built']['accounts'])
 
 
 def render(client, output: str, dropdown: str, account_name: str) -> dict:

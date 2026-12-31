@@ -22,6 +22,7 @@ from portfolio_manager.dashboard.common import (
     WINDOW_HEADER_MARGIN,
     card_wrapper,
     compute_corr_mat,
+    follow_account,
     get_fig_cum_returns,
     get_fig_empty,
     in_window,
@@ -395,12 +396,14 @@ def get_fig_instr_adj_close(adjusted: bool = True) -> go.Figure:
 # remember the selected account in the browser (shared with the other pages)
 @callback(
     Output('store-account', 'data', allow_duplicate=True),
+    Output('store-pages', 'data', allow_duplicate=True),
     Input('dropdown-portfolio', 'value'),
+    State('store-pages', 'data'),
     prevent_initial_call=True,
 )
-def select_account(account_name: str) -> str:
-    """Remember the account selected on the Portfolio page."""
-    return account_name
+def select_account(account_name: str, built: dict | None) -> tuple[str, dict]:
+    """Remember the account selected on the Portfolio page (the page kept in the browser shows it)."""
+    return account_name, follow_account(built, 'portfolio', account_name)
 
 
 # draw the cumulative returns over the selected window (also when the page is loaded and after an update)

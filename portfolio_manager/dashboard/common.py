@@ -62,6 +62,16 @@ def get_fig_empty() -> go.Figure:
     )
 
 
+def follow_account(built: dict | None, page: str, account_name: str) -> dict:
+    """The pages built in the browser (see sidebar.page_key) after the account was changed on the page itself: the
+    page shows it already, so it is not built again at its next visit (the other pages are).
+    """
+    built = dict(built or {})
+    if built.get(page):
+        built[page] = [account_name, *built[page][1:]]
+    return built
+
+
 def with_ui_revision(fig: go.Figure, *parts) -> go.Figure:
     """Keep the zoom and the legend state across redraws while the parts (account, window, ...) stay the same."""
     return fig.update_layout(uirevision=' '.join(str(part) for part in parts))

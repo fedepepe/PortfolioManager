@@ -36,6 +36,7 @@ from portfolio_manager.dashboard.common import (
     LAYOUT_TEMPLATE,
     WINDOW_HEADER_MARGIN,
     card_wrapper,
+    follow_account,
     get_fig_cum_returns,
     get_fig_empty,
     in_window,
@@ -658,12 +659,16 @@ def _options(names: list[str]) -> list[dict]:
 
 @callback(
     Output('store-account', 'data', allow_duplicate=True),
+    Output('store-pages', 'data', allow_duplicate=True),
     Input('saa-account', 'value'),
+    State('store-pages', 'data'),
     prevent_initial_call=True,
 )
-def select_account_saa(account_name: str) -> str:
-    """Remember the account selected on the page (shared with the other pages)."""
-    return account_name
+def select_account_saa(account_name: str, built: dict | None) -> tuple[str, dict]:
+    """Remember the account selected on the page (shared with the other pages; the page kept in the browser shows
+    it).
+    """
+    return account_name, follow_account(built, 'saa', account_name)
 
 
 # load an allocation: the last saved one when the account changes, a new one on request

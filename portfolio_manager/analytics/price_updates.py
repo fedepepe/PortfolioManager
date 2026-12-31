@@ -3,11 +3,11 @@ while the dashboard server runs.
 
 At every pass (every CHECK_EVERY), the listings missing the prices of the latest final trading day (see
 market_data.freshness) are updated one by one, in order of priority: the instruments of the saved allocations, of the
-benchmarks and of the portfolios first, then those in use of the Tactical Asset Allocation research and the stocks
-of its indices, then the
-catalog from the most traded listing. A listing whose download brought
-nothing new (Yahoo Finance has not published the day yet, or a holiday) is tried again after RETRY_AFTER. After a pass
-that stored new data, the candidates computed today for the allocations are computed again at their next view.
+benchmarks and of the portfolios first, then those in use of the Tactical Asset Allocation research, those of the
+Markets page and the stocks of the research's indices, then the catalog from the most traded listing. A listing whose
+download brought nothing new (Yahoo Finance has not published the day yet, or a holiday) is tried again after
+RETRY_AFTER. After a pass that stored new data, the candidates computed today for the allocations are computed again
+at their next view.
 
 The interest rates of the research (market_data.rates) are updated once a day, from FINAL_HOUR (again after RETRY_AFTER
 when a download failed).
@@ -51,6 +51,7 @@ from portfolio_manager.storage.queries import (
     query_degiro_download,
     query_degiro_yahoo_map,
     query_index_members,
+    query_market_instruments,
     query_taa_instruments,
 )
 from portfolio_manager.utils.locks import ACCOUNT_UPDATES
@@ -84,7 +85,8 @@ def priority_tickers() -> list[str]:
     """The listings to keep up to date, in order of priority (no duplicates): the watchlist of the price alerts (with
     the exchange rates of its alerts), the
     instruments of the saved allocations, of the benchmarks and of the portfolios of every account, then those of the
-    Tactical Asset Allocation research, then the catalog from the most traded listing.
+    Tactical Asset Allocation research, those of the Markets page and the stocks of the research's indices, then the
+    catalog from the most traded listing.
     """
     accounts = list_accounts()
     first = watchlist_listings()
@@ -96,6 +98,7 @@ def priority_tickers() -> list[str]:
         first += [c.ticker for c in benchmark.components if c.ticker] if benchmark is not None else []
         first += list(query_degiro_yahoo_map(query_account_product_ids(account.name)).values())
     first += [instrument.ticker for instrument in query_taa_instruments()]
+    first += [instrument.ticker for instrument in query_market_instruments()]
     first += query_index_members()['ticker'].to_list()
     catalog = sorted(set(query_degiro_yahoo_map(catalog_products()['id'].to_list()).values()))
     averages = average_traded_values(catalog)

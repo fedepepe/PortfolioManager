@@ -66,5 +66,6 @@ def test_stocks_keep_their_whole_history_and_are_updated(temp_db, monkeypatch):
     sql.save_index_members('S&P 500', members.iloc[:1], date(2026, 4, 6))  # BBB leaves the index
     assert history.history_period('AAA') == 'max' and history.history_period('BBB') == 'max'
     sql.save_taa_instruments([])
+    sql.save_market_instruments([])
     monkeypatch.setattr(updates, 'list_accounts', lambda: [])
     assert updates.priority_tickers() == ['AAA']  # today's members only

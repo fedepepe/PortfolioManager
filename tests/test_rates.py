@@ -147,4 +147,14 @@ def test_research_listings_keep_their_whole_history(temp_db):
 def test_research_listings_updated_after_the_portfolios(temp_db, monkeypatch):
     monkeypatch.setattr(updates, 'list_accounts', lambda: [])
     sql.save_taa_instruments([TaaInstrument('G', 'One', 'ONE'), TaaInstrument('G', 'Two', 'TWO', active=False)])
+    sql.save_market_instruments([])
     assert updates.priority_tickers() == ['ONE']  # the paused one is not updated
+
+
+def test_the_markets_page_listings_updated_after_the_research_ones(temp_db, monkeypatch):
+    from portfolio_manager.config.markets import MarketInstrument
+
+    monkeypatch.setattr(updates, 'list_accounts', lambda: [])
+    sql.save_taa_instruments([TaaInstrument('G', 'One', 'ONE')])
+    sql.save_market_instruments([MarketInstrument('Commodities', 'Gold', 'GC=F'), MarketInstrument('FX', 'One', 'ONE')])
+    assert updates.priority_tickers() == ['ONE', 'GC=F']  # once each

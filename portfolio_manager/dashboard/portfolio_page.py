@@ -207,6 +207,7 @@ def get_fig_allocation(pf_data: PortfolioData) -> go.Figure:
 # ASSET CORRELATION MATRIX HEATMAP
 CORR_TOP_MARGIN = 70  # pixels above the matrix, for the title
 CORR_BOTTOM_MARGIN = 20  # under it, grown to fit the symbols (automargin)
+CORR_LABEL_GAP = 7  # pixels added between the matrix and the symbols at its left
 
 
 def get_fig_corr(pf_data: PortfolioData) -> go.Figure:
@@ -235,7 +236,8 @@ def get_fig_corr(pf_data: PortfolioData) -> go.Figure:
             margin=dict(t=CORR_TOP_MARGIN, b=CORR_BOTTOM_MARGIN),
             template=LAYOUT_TEMPLATE,
             xaxis=dict(side='bottom', scaleanchor='y', constrain='domain', automargin=True, autotickangles=[0, 90]),
-            yaxis=dict(scaleanchor='x', constrain='domain'),
+            # the symbols at the matrix's left as far from it as those under it (Plotly sets them closer)
+            yaxis=dict(scaleanchor='x', constrain='domain', ticklabelstandoff=CORR_LABEL_GAP),
         ),
     )
 

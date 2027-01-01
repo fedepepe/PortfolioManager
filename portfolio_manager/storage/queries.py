@@ -1006,7 +1006,10 @@ SAA_TABLES = (SaaInstrument, SaaBucket, SaaClass)  # the parts of an allocation,
 
 
 def save_allocation(account_name: str, allocation: Allocation):
-    """Save a strategic asset allocation of an account (validated first), replacing the one with the same name."""
+    """Save a strategic asset allocation of an account (validated first), replacing the one with the same name; only
+    the instruments of its classes and parts with a weight are saved (those chosen for a part or a class since set to
+    0 are dropped: what is saved is what the page shows).
+    """
     allocation.validate()
     with SessionLocal() as session:
         _delete_allocation(session, account_name, allocation.name)
@@ -1032,7 +1035,7 @@ def save_allocation(account_name: str, allocation: Allocation):
             session.add(
                 SaaBucket(**key, asset_class=bucket.asset_class, value=bucket.value, weight=bucket.weight, position=n)
             )
-        for n, instrument in enumerate(allocation.instruments):
+        for n, instrument in enumerate(allocation.active_instruments()):
             session.add(
                 SaaInstrument(
                     **key,

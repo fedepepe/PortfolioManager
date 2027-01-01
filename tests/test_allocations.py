@@ -37,6 +37,26 @@ def test_manual_weights_of_the_instruments():
     assert sum(weights.values()) == pytest.approx(1.0)
 
 
+def test_instruments_of_a_part_or_class_set_to_0_kept_but_not_backtested():
+    allocation = balanced()
+    allocation.instruments.append(AllocationInstrument('BTC-USD', None, 'Crypto', None, 1.0))  # Crypto at 0%
+    allocation.buckets = [Bucket('Equity', 'Switzerland', 0.0), Bucket('Equity', 'Global', 1.0)]
+    assert [i.ticker for i in allocation.active_instruments()] == ['VWCE.DE', 'EUNL.DE', 'IEF']
+    assert allocation.target_weights() == pytest.approx({'VWCE.DE': 0.3, 'EUNL.DE': 0.3, 'IEF': 0.4})
+    assert set(allocation.asset_classes()) == {'VWCE.DE', 'EUNL.DE', 'IEF'}  # what an optimization chooses from
+    assert len(allocation.instruments) == 5 and allocation.problems() == []  # still saved with the allocation
+
+
+def test_only_the_instruments_shown_are_saved(temp_db):
+    allocation = balanced()
+    allocation.instruments.append(AllocationInstrument('BTC-USD', None, 'Crypto', None, 1.0))  # Crypto at 0%
+    allocation.buckets = [Bucket('Equity', 'Global', 1.0)]  # no Switzerland part any more: CHSPI.SW not shown
+    sql.save_allocation('Portfolio CHF', allocation)
+    saved = sql.query_allocation('Portfolio CHF', 'Balanced')
+    assert [i.ticker for i in saved.instruments] == ['VWCE.DE', 'EUNL.DE', 'IEF']
+    assert saved.target_weights() == allocation.target_weights()
+
+
 def test_asset_classes_and_class_bounds_for_an_optimization():
     allocation = balanced()
     assert allocation.asset_classes()['CHSPI.SW'] == 'Equity'

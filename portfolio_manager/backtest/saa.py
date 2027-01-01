@@ -38,10 +38,10 @@ def saa_backtest_name(account: Account, allocation_name: str) -> str:
 
 
 def allocation_prices(account: Account, allocation: Allocation) -> pd.DataFrame:
-    """Stored adjusted closes of the instruments of an allocation in the account currency, in their order (ValueError
-    if an instrument has none).
+    """Stored adjusted closes of the instruments backtested of an allocation (its classes and parts with a weight) in
+    the account currency, in their order (ValueError if an instrument has none).
     """
-    tickers = [i.ticker for i in allocation.instruments]
+    tickers = [i.ticker for i in allocation.active_instruments()]
     prices = stored_adjusted_prices(account, tickers)
     missing = [t for t in tickers if t not in prices.columns]
     if missing:

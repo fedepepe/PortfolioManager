@@ -108,6 +108,12 @@ def test_saa_charts_over_a_window():
     assert [t.name for t in fig_weights.data] == ['A', 'B']
     # month ends, the current month's labelled at its end: twelve months from the end of December 2025
     assert fig_weights.data[0].x[0] == pd.Timestamp('2025-12-31') and len(fig_weights.data[0].x) == 13
+    # an instrument of the allocation never held (left out by its optimization) shown at 0%, not one no longer in it
+    backtest.weights['C'] = 0.0
+    backtest.weights['OLD'] = 0.0
+    assert [t.name for t in get_fig_saa_weights(backtest, '1Y').data] == ['A', 'B']
+    fig_weights = get_fig_saa_weights(backtest, '1Y', ['A', 'B', 'C'])
+    assert [t.name for t in fig_weights.data] == ['A', 'B', 'C'] and set(fig_weights.data[2].y) == {0.0}
 
 
 def test_the_legend_is_inside_the_plot_in_its_emptiest_corner():

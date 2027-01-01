@@ -102,6 +102,17 @@ class Allocation:
         """The instruments chosen for a bucket."""
         return [i for i in self.instruments if i.asset_class == asset_class and i.bucket == bucket]
 
+    def active_instruments(self) -> list[AllocationInstrument]:
+        """The instruments of the classes with a target and of their parts with a weight: those backtested. The others
+        (chosen for a part or a class since set to 0) stay in the allocation, for when their part gets a weight again.
+        """
+        return [
+            instrument
+            for asset_class in self.active_classes()
+            for bucket in self.class_buckets(asset_class)
+            for instrument in self.bucket_instruments(asset_class, bucket.value)
+        ]
+
     def problems(self) -> list[str]:
         """What keeps the allocation from being backtested (empty if nothing does), in the order of the steps."""
         found = []
@@ -172,19 +183,18 @@ class Allocation:
         )
 
     def target_weights(self) -> dict[str, float]:
-        """Weight of each instrument in the portfolio with manual weights: class target x weight of its bucket in the
-        class x its weight in the bucket (instruments of classes or buckets without weight: 0).
+        """Weight of each instrument backtested (active_instruments) in the portfolio with manual weights: class
+        target x weight of its bucket in the class x its weight in the bucket.
         """
-        weights = {i.ticker: 0.0 for i in self.instruments}
-        for asset_class in self.active_classes():
-            for bucket in self.class_buckets(asset_class):
-                for instrument in self.bucket_instruments(asset_class, bucket.value):
-                    weights[instrument.ticker] = self.class_targets[asset_class] * bucket.weight * instrument.weight
-        return weights
+        buckets = {(b.asset_class, b.value): b.weight for c in self.active_classes() for b in self.class_buckets(c)}
+        return {
+            i.ticker: self.class_targets[i.asset_class] * buckets[(i.asset_class, i.bucket)] * i.weight
+            for i in self.active_instruments()
+        }
 
     def asset_classes(self) -> dict[str, str]:
-        """The asset class of each instrument (for the asset class constraints of an optimization)."""
-        return {i.ticker: i.asset_class for i in self.instruments}
+        """The asset class of each instrument backtested (for the asset class constraints of an optimization)."""
+        return {i.ticker: i.asset_class for i in self.active_instruments()}
 
     def class_bounds(self) -> dict[str, tuple[float, float]]:
         """The (min, max) weight of each class with a target: its target plus or minus the tolerance."""

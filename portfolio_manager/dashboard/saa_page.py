@@ -601,17 +601,21 @@ def get_fig_saa_navs(backtest: SavedBacktest, name: str, window: str = ALL_WINDO
     return get_fig_cum_returns(levels, window)
 
 
-def saa_monthly_weights(backtest: SavedBacktest) -> pd.DataFrame:
-    """The weights at each month end, the instruments ever held (above 0.01%) and the cash."""
-    weights = backtest.weights.resample('M').last().dropna(how='all')
-    return weights.loc[:, (weights.abs() > 1e-4).any()]
-
-
-def get_fig_saa_weights(backtest: SavedBacktest, window: str = ALL_WINDOW) -> go.Figure:
-    """Weight of each instrument and of the cash at each month end over the time window; hovering shows all the
-    weights of a month.
+def saa_monthly_weights(backtest: SavedBacktest, instruments: list[str] | tuple = ()) -> pd.DataFrame:
+    """The weights at each month end: the instruments given (those of the allocation, at 0% too, e.g. left out by
+    its optimization), the others ever held (above 0.01%) and the cash if ever held.
     """
-    weights = saa_monthly_weights(backtest)
+    weights = backtest.weights.resample('M').last().dropna(how='all')
+    return weights.loc[:, (weights.abs() > 1e-4).any() | weights.columns.isin(instruments)]
+
+
+def get_fig_saa_weights(
+    backtest: SavedBacktest, window: str = ALL_WINDOW, instruments: list[str] | tuple = ()
+) -> go.Figure:
+    """Weight of each instrument and of the cash at each month end over the time window (the instruments given
+    shown at 0% too); hovering shows all the weights of a month.
+    """
+    weights = saa_monthly_weights(backtest, instruments)
     weights = in_window(weights, window, weights.index[-1])  # all the instruments: the same colours in every window
     fig = go.Figure(
         layout=go.Layout(
@@ -1230,7 +1234,7 @@ def backtest_tickers(account: Account, allocation: Allocation) -> list[str]:
         benchmark = [c.ticker for c in account_benchmark(account).components if c.ticker]
     except ValueError:  # no benchmark
         benchmark = []
-    return list(dict.fromkeys([i.ticker for i in allocation.instruments] + benchmark))
+    return list(dict.fromkeys([i.ticker for i in allocation.active_instruments()] + benchmark))
 
 
 @callback(
@@ -1378,5 +1382,6 @@ def draw_backtest_weights(active_tab: str, version, loaded, window: str | None, 
     if backtest is None:
         return get_fig_empty(), [], no_update
     shown, options, value = window_choice(window, saa_monthly_weights(backtest).index)
-    fig = get_fig_saa_weights(backtest, shown)
+    # the instruments of the allocation at 0% too (e.g. left out by its optimization)
+    fig = get_fig_saa_weights(backtest, shown, [i.ticker for i in allocation.active_instruments()])
     return with_ui_revision(fig, account_name, allocation.name, shown), options, value

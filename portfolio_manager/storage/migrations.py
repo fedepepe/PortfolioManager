@@ -222,6 +222,24 @@ def _fund_countries_source(connection: Connection):
         connection.execute(text("UPDATE fund_countries_fetches SET fetched_at = '2000-01-01 00:00:00'"))
 
 
+def _exchange_rate_closes(connection: Connection):
+    # version 12: the stored closes of the exchange rates were Yahoo's, the rate at the start of each day (midnight
+    # London, the end of the previous day): each becomes the rate at the end of its day, the open of the next stored
+    # day (see market_data.history.closes_at_day_end); the last day, without a next one, is downloaded again
+    tables = inspect(connection).get_table_names()
+    if 'yahoo_prices' not in tables or 'yahoo_instruments' not in tables:
+        return
+    pairs = "SELECT id FROM yahoo_instruments WHERE ticker LIKE '%=X'"
+    connection.execute(
+        text(
+            'UPDATE yahoo_prices SET close = (SELECT later.open FROM yahoo_prices AS later '
+            'WHERE later.instrument_id = yahoo_prices.instrument_id AND later.date > yahoo_prices.date '
+            f'ORDER BY later.date LIMIT 1) WHERE instrument_id IN ({pairs})'
+        )
+    )
+    connection.execute(text(f'DELETE FROM yahoo_prices WHERE close IS NULL AND instrument_id IN ({pairs})'))
+
+
 # version -> step upgrading the database from the previous version
 UPGRADE_STEPS: dict[int, Callable[[Connection], None]] = {
     2: _accounts_from_code,
@@ -234,6 +252,7 @@ UPGRADE_STEPS: dict[int, Callable[[Connection], None]] = {
     9: _etf_sub_classes,
     10: _alerts_by_currency,
     11: _fund_countries_source,
+    12: _exchange_rate_closes,
 }
 # steps that free much space: the database file is compacted after them
 COMPACT_AFTER = {4}

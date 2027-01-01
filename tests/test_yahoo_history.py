@@ -966,3 +966,52 @@ def _failing_ahead(refresh):
         return refresh(tickers)
 
     return checked
+
+
+def test_an_exchange_rate_closes_each_day_where_the_next_bar_opens(yahoo):
+    # Yahoo's daily bar of a currency pair starts at midnight London and its close is the rate then (its open): the end
+    # of a day is the open of the next bar, today's bar giving yesterday's close
+    today = pd.Timestamp.today().normalize()
+    days = pd.DatetimeIndex([today - pd.Timedelta(days=3), today - pd.Timedelta(days=2), today])
+    frame = yahoo_frame([0.90, 0.91, 0.93], days=days)
+    frame['Close'] = frame['Open']  # as Yahoo gives it
+    yahoo.histories['USDCHF=X'] = frame
+    df = history.download_history('USDCHF=X')
+    assert df.index.tolist() == days[:2].tolist()  # today left out
+    assert df['close'].tolist() == [0.91, 0.93] and df['open'].tolist() == [0.90, 0.91]
+    # without the next bar yet, a day is left out (it comes with a later download); other listings keep their closes
+    yahoo.histories['EURCHF=X'] = frame.iloc[:2]
+    assert history.download_history('EURCHF=X').index.tolist() == days[:1].tolist()
+    yahoo.histories['AAA.L'] = frame.iloc[:2]
+    assert history.download_history('AAA.L')['close'].tolist() == [0.90, 0.91]
+
+
+def test_database_of_version_11_gets_the_closes_of_its_exchange_rates_at_the_end_of_each_day(tmp_path, monkeypatch):
+    folder = tmp_path / 'db'
+    folder.mkdir()
+    engine = create_engine(f'sqlite:///{folder / "old.db"}')
+    with engine.begin() as connection:
+        for statement in [
+            'CREATE TABLE schema_version (id INTEGER PRIMARY KEY, version INTEGER NOT NULL)',
+            'INSERT INTO schema_version VALUES (1, 11)',
+            'CREATE TABLE yahoo_instruments (id INTEGER PRIMARY KEY, ticker VARCHAR NOT NULL UNIQUE, '
+            'name_short VARCHAR, name_long VARCHAR, currency VARCHAR, quote_type VARCHAR, exchange VARCHAR, '
+            'market VARCHAR, region VARCHAR)',
+            "INSERT INTO yahoo_instruments (id, ticker) VALUES (1, 'USDCHF=X'), (2, 'AAA.L')",
+            'CREATE TABLE yahoo_prices (instrument_id INTEGER NOT NULL, date DATE NOT NULL, open FLOAT, high FLOAT, '
+            'low FLOAT, close FLOAT, volume FLOAT, dividend FLOAT, split FLOAT, capital_gain FLOAT, '
+            'PRIMARY KEY (instrument_id, date))',
+            "INSERT INTO yahoo_prices (instrument_id, date, open, close) VALUES (1, '2026-01-05', 0.90, 0.90), "
+            "(1, '2026-01-06', 0.91, 0.91), (1, '2026-01-07', 0.93, 0.93), (2, '2026-01-05', 10.0, 10.5), "
+            "(2, '2026-01-06', 10.5, 11.0)",
+        ]:
+            connection.execute(text(statement))
+    monkeypatch.setattr(tables, 'engine', engine)
+    monkeypatch.setattr(sql, 'engine', engine)
+    monkeypatch.setattr(sql, 'SessionLocal', sessionmaker(bind=engine, autoflush=False))
+    tables.init_db()
+    assert migrations.schema_version(engine) == migrations.latest_version()
+    rate = sql.query_yahoo_prices(['USDCHF=X']).set_index('date')['close']
+    # each close the next day's open; the last day, without a next one, downloaded again
+    assert rate.tolist() == [0.91, 0.93] and rate.index.tolist() == DAYS[:2].tolist()
+    assert sql.query_yahoo_prices(['AAA.L'])['close'].tolist() == [10.5, 11.0]  # other listings unchanged

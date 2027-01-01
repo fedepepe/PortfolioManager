@@ -100,12 +100,29 @@ def history_period(ticker: str) -> str:
     return 'max' if ticker in taa_tickers else HISTORY_PERIOD
 
 
+def is_exchange_rate(ticker: str) -> bool:
+    """Whether a listing is a Yahoo Finance currency pair (e.g. USDCHF=X)."""
+    return ticker.endswith('=X')
+
+
+def closes_at_day_end(df: pd.DataFrame) -> pd.DataFrame:
+    """The daily bars of an exchange rate with the rate at the end of each day as close: Yahoo stamps the bar of a day
+    at midnight London at its start and gives as its close the rate at that time (the same as its open, i.e. the end of
+    the previous day), so the end of a day is the open of the next bar. Days whose next bar has not opened yet are left
+    out (they come with a later download); the high and low stay those of the day.
+    """
+    df = df.copy()
+    df['close'] = df['open'].shift(-1)
+    return df[df['close'].notna()]
+
+
 def download_history(ticker: str, start: date | None = None, before: date | None = None) -> pd.DataFrame:
     """Daily history of a listing from a day (without a start: see history_period) to the day before another (today
     if None): YAHOO_PRICE_COLUMNS by date (dates of the exchange), corporate actions only on the days they happen;
     empty if Yahoo has none. The current day is left out: during its session Yahoo's row for it is the live quote, not
     a close (for some listings even in another currency than their daily bars, e.g. VDET.SW); its bar comes with the
-    downloads of the next days.
+    downloads of the next days. An exchange rate's close is the rate at the end of the day (see closes_at_day_end: the
+    open of the next bar, today's for yesterday).
     """
     period = {'start': start} if start is not None else {'period': history_period(ticker)}
     df = yf.Ticker(ticker).history(interval='1d', auto_adjust=False, actions=True, **period)
@@ -115,6 +132,8 @@ def download_history(ticker: str, start: date | None = None, before: date | None
     index = pd.DatetimeIndex(df.index)
     df.index = (index.tz_localize(None) if index.tz is not None else index).normalize()
     df = df[~df.index.duplicated(keep='last')].sort_index()
+    if is_exchange_rate(ticker):
+        df = closes_at_day_end(df)
     df = df[df.index < pd.Timestamp(before or date.today())]
     for column in ['dividend', 'split', 'capital_gain']:
         df[column] = df[column].where(df[column] != 0)
@@ -149,7 +168,7 @@ def fills_gaps(ticker: str) -> bool:
     rates (traded around the clock) nor for listings whose hourly bars are in another currency than their daily ones
     (a currency fix, e.g. VDET.SW).
     """
-    return not ticker.endswith('=X') and query_currency_fixes([ticker]).empty
+    return not is_exchange_rate(ticker) and query_currency_fixes([ticker]).empty
 
 
 def missing_days(ticker: str, daily: pd.DataFrame, start: date) -> pd.DataFrame:

@@ -195,8 +195,10 @@ after the opening), then, for the days Yahoo's daily bars still miss, the last p
 used for the check only (the database keeps the official closes only). Each entry
 of the watchlist is a listing in a currency: the instruments of the portfolios are added in the base currency of each
 account holding them (one entry per currency), a listing found with the search (by Yahoo ticker, Degiro symbol, ISIN or
-name; a ticker not stored is looked up on Yahoo) in the currency chosen next to it. Prices and closes are
-converted with Yahoo Finance's daily exchange rates (e.g. `USDCHF=X`), and the messages show both. The prices
+name; a ticker not stored is looked up on Yahoo) in the currency chosen next to it. The live prices are converted
+with the live exchange rates, the closes with Yahoo Finance's daily ones (e.g. `USDCHF=X`), and the messages show both.
+Yahoo's daily bar of a currency pair is stamped at midnight London and closes at the rate of that time (the end of the
+previous day): the stored close of each day is the open of the next bar, the rate at the end of the day. The prices
 are checked on weekdays from 09:00 to 17:30 (Zurich time) by the monitor, a background process of its own that keeps
 the computer awake from 08:50 to 17:30; its messages are in `data/alert_monitor.log`. Its scheduled task wakes the
 computer from sleep at 08:50 on weekdays (not when shut down; the power plan must allow wake timers, Windows' default

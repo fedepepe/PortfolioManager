@@ -6,7 +6,7 @@ from datetime import date, datetime
 from typing import Any, NamedTuple
 
 import pandas as pd
-from sqlalchemy import Boolean, Date, DateTime, Float, Integer, delete, func, insert, select
+from sqlalchemy import Boolean, Date, DateTime, Float, Integer, delete, func, insert, select, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -477,6 +477,21 @@ def query_first_close_dates(tickers: list[str]) -> pd.Series:
         .group_by(YahooInstrument.ticker)
     )
     return pd.Series({ticker: pd.Timestamp(day) for ticker, day in select_all(stmt)}, dtype='datetime64[ns]')
+
+
+def save_download_time(ticker: str, when: datetime):
+    """Record the start of a download of a listing's prices that worked."""
+    with SessionLocal() as session:
+        session.execute(update(YahooInstrument).where(YahooInstrument.ticker == ticker).values(downloaded_at=when))
+        session.commit()
+
+
+def query_download_times(tickers: list[str]) -> dict[str, datetime]:
+    """The start of the last download that worked of each listing (listings never downloaded are left out)."""
+    stmt = select(YahooInstrument.ticker, YahooInstrument.downloaded_at).where(
+        YahooInstrument.ticker.in_(tickers), YahooInstrument.downloaded_at.is_not(None)
+    )
+    return dict(select_all(stmt))
 
 
 def query_last_close_dates(tickers: list[str]) -> pd.Series:

@@ -61,6 +61,28 @@ def test_listings_missing_the_latest_final_day(temp_db):
     assert due_listings([], now) == {}
 
 
+def test_a_listing_downloaded_since_its_prices_were_final_is_not_offered_again(temp_db, monkeypatch):
+    import portfolio_manager.market_data.freshness as freshness
+
+    instrument_id = sql.upsert_yahoo_instrument('HOLIDAY.SW', {'currency': 'CHF'})
+    sql.save_yahoo_prices(
+        instrument_id, pd.DataFrame({'close': 1.0, 'volume': 10.0}, index=pd.bdate_range(end='2026-12-30', periods=5))
+    )
+    now = datetime(2027, 1, 1, 14, 0)  # Thursday 31 Dec final; the exchange closed that day
+    monkeypatch.setattr(freshness, 'refresh_history', lambda ticker: 'nothing new')
+    monkeypatch.setattr(freshness, 'listing_currencies', lambda tickers: {'HOLIDAY.SW': 'CHF'})
+    assert due_listings(['HOLIDAY.SW'], now, skip_downloaded=True) == {'HOLIDAY.SW': date(2026, 12, 30)}
+    sql.save_download_time('HOLIDAY.SW', datetime(2026, 12, 31, 20, 0))  # before the prices of 31 Dec were final
+    assert due_listings(['HOLIDAY.SW'], now, skip_downloaded=True) == {'HOLIDAY.SW': date(2026, 12, 30)}
+    freshness.update_listing('HOLIDAY.SW')  # now: nothing newer on Yahoo Finance
+    # saved in the database: still known after a restart
+    assert sql.query_download_times(['HOLIDAY.SW'])['HOLIDAY.SW'] >= final_since(date(2026, 12, 31))
+    assert due_listings(['HOLIDAY.SW'], now, skip_downloaded=True) == {}
+    # still due for the background update (tried again later) and once the next day is final
+    assert due_listings(['HOLIDAY.SW'], now) == {'HOLIDAY.SW': date(2026, 12, 30)}
+    assert due_listings(['HOLIDAY.SW'], datetime.now() + timedelta(days=2), skip_downloaded=True) != {}
+
+
 @pytest.fixture
 def fake_listings(monkeypatch):
     # A gets its new prices, B is not published yet; C is up to date
@@ -169,12 +191,28 @@ def test_backtest_asks_before_downloading_new_prices(monkeypatch):
 
     monkeypatch.setattr(page, 'get_account', lambda name: CHF)
     monkeypatch.setattr(page, 'backtest_tickers', lambda account, allocation: ['CHSPI.SW', 'VWRL.SW', 'CHCORP.SW'])
-    monkeypatch.setattr(page, 'due_listings', lambda tickers: {'VWRL.SW': date(2026, 11, 13), 'CHCORP.SW': None})
+    due = {'VWRL.SW': date(2026, 11, 13), 'CHCORP.SW': None}
+    monkeypatch.setattr(page, 'due_listings', lambda tickers, skip_downloaded=False: due)
     monkeypatch.setattr(page, 'latest_final_day', lambda: date(2026, 11, 17))
     displayed, message, request = page.prepare_backtest(1, balanced().to_dict(), 'Portfolio CHF')
     assert displayed and request is page.no_update
     assert 'for 2 of the 3 instruments' in message and 'VWRL.SW: last stored Fri 13 Nov' in message
     assert 'CHCORP.SW: no prices stored' in message
-    monkeypatch.setattr(page, 'due_listings', lambda tickers: {})
+    monkeypatch.setattr(page, 'due_listings', lambda tickers, skip_downloaded=False: {})
     displayed, _, request = page.prepare_backtest(1, balanced().to_dict(), 'Portfolio CHF')
     assert displayed is False and request is not page.no_update  # nothing new: run at once
+
+
+def test_the_upgrade_adds_the_download_time_of_the_listings(temp_db):
+    from sqlalchemy import text
+
+    from portfolio_manager.storage.migrations import UPGRADE_STEPS
+
+    with temp_db.begin() as connection:
+        connection.execute(text('ALTER TABLE yahoo_instruments DROP COLUMN downloaded_at'))
+        connection.execute(text("INSERT INTO yahoo_instruments (ticker) VALUES ('CORC.SW')"))
+        UPGRADE_STEPS[13](connection)
+        UPGRADE_STEPS[13](connection)  # once the column is there, nothing more
+    assert sql.query_download_times(['CORC.SW']) == {}
+    sql.save_download_time('CORC.SW', datetime(2027, 1, 1, 14, 0))
+    assert sql.query_download_times(['CORC.SW']) == {'CORC.SW': datetime(2027, 1, 1, 14, 0)}

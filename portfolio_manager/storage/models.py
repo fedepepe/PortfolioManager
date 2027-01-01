@@ -144,6 +144,8 @@ class YahooInstrument(Base):
     exchange = Column(String)
     market = Column(String)
     region = Column(String)
+    # the start of the last download of its prices that worked (see market_data.freshness.due_listings)
+    downloaded_at = Column(DateTime)
 
 
 # Yahoo Finance daily history, one row per instrument and day: prices adjusted for splits (not for dividends), and

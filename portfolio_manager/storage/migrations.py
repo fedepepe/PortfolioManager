@@ -240,6 +240,17 @@ def _exchange_rate_closes(connection: Connection):
     connection.execute(text(f'DELETE FROM yahoo_prices WHERE close IS NULL AND instrument_id IN ({pairs})'))
 
 
+def _listing_download_times(connection: Connection):
+    # version 13: the time of the last download of each listing, kept in the database (it was in memory, lost at each
+    # restart: a listing whose exchange was closed was offered for download again)
+    tables = inspect(connection).get_table_names()
+    if 'yahoo_instruments' not in tables:
+        return
+    columns = [c['name'] for c in inspect(connection).get_columns('yahoo_instruments')]
+    if 'downloaded_at' not in columns:
+        connection.execute(text('ALTER TABLE yahoo_instruments ADD COLUMN downloaded_at DATETIME'))
+
+
 # version -> step upgrading the database from the previous version
 UPGRADE_STEPS: dict[int, Callable[[Connection], None]] = {
     2: _accounts_from_code,
@@ -253,6 +264,7 @@ UPGRADE_STEPS: dict[int, Callable[[Connection], None]] = {
     10: _alerts_by_currency,
     11: _fund_countries_source,
     12: _exchange_rate_closes,
+    13: _listing_download_times,
 }
 # steps that free much space: the database file is compacted after them
 COMPACT_AFTER = {4}

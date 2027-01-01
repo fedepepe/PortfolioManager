@@ -1214,12 +1214,12 @@ def backtest_tickers(account: Account, allocation: Allocation) -> list[str]:
 )
 def prepare_backtest(n_clicks, data: dict, account_name: str) -> tuple:
     """Before a backtest: if prices of a later final trading day should be available for its listings, ask whether
-    to download them first; otherwise run it at once.
+    to download them first (not for those already downloaded since those prices were final); otherwise run it at once.
     """
     if not n_clicks:
         raise PreventUpdate
     tickers = backtest_tickers(get_account(account_name), _allocation(data))
-    due = due_listings(tickers)
+    due = due_listings(tickers, skip_downloaded=True)
     if not due:
         return False, no_update, time.time()
     lines = '\n'.join(f'  {t}: last stored {d:%a %d %b}' if d else f'  {t}: no prices stored' for t, d in due.items())
@@ -1251,7 +1251,7 @@ def run_backtest(request, submitted, cancelled, data: dict, account_name: str) -
     account, allocation = get_account(account_name), _allocation(data)
     note = ''
     if ctx.triggered_id == 'saa-update-confirm' and ctx.triggered[0]['prop_id'].endswith('submit_n_clicks'):
-        due = list(due_listings(backtest_tickers(account, allocation)))
+        due = list(due_listings(backtest_tickers(account, allocation), skip_downloaded=True))
         with user_download():
             update_listings(due)
         still = list(due_listings(due))

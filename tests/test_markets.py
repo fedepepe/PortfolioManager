@@ -119,3 +119,25 @@ def test_the_cells_keep_their_small_size_whatever_the_page_width():
     months = fig.layout.xaxis.domain[1] - fig.layout.xaxis.domain[0]
     assert months * plot_width == pytest.approx(12 * markets_page.CELL_WIDTH)
     assert fig.layout.height == 3 * markets_page.ROW_HEIGHT + markets_page.TOP_MARGIN + 10  # a title row and two rows
+
+
+def test_each_color_scale_just_after_its_table_and_a_month_not_started_left_out():
+    from portfolio_manager.dashboard import markets_page
+
+    instruments = [MarketInstrument('G', 'One', 'ONE')]
+    periods = pd.period_range(end=pd.Period(TODAY, 'M'), periods=12, freq='M')
+    returns = pd.DataFrame(0.01, index=['ONE'], columns=periods)
+    returns[periods[-1]] = np.nan  # e.g. on 1 January
+    fig = get_fig_market_returns(returns, pd.Series({'ONE': 0.1}), instruments)
+    assert len(fig.data[0].x) == 11
+    plot_width = fig.layout.width - fig.layout.margin.l - fig.layout.margin.r
+    for trace, axis in zip(fig.data, (fig.layout.xaxis, fig.layout.xaxis2), strict=True):
+        # the scale's left edge the same few pixels after the right edge of its table
+        gap = (trace.colorbar.x - axis.domain[1]) * plot_width
+        assert trace.colorbar.xanchor == 'left' and gap == pytest.approx(markets_page.SCALE_GAP)
+    # the totals further from the months' scale than each scale from its table
+    between = (fig.layout.xaxis2.domain[0] - fig.layout.xaxis.domain[1]) * plot_width
+    assert (
+        between == pytest.approx(markets_page.TABLES_GAP)
+        and between > markets_page.SCALE_GAP + markets_page.SCALE_WIDTH
+    )

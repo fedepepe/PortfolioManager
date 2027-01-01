@@ -22,7 +22,11 @@ COLOR_SCALE = [[0.0, 'rgb(215, 25, 28)'], [0.5, 'rgb(255, 255, 255)'], [1.0, 'rg
 CELL_WIDTH = 58
 TOTAL_WIDTH = 100  # its title too: Last 12 months
 ROW_HEIGHT = 22
-COLORBAR_SPACE = 70  # the color scale of the months, between the two tables, and that of the totals at the right
+# each table's color scale at its right (pixels): a small gap, then the scale with its labels (e.g. +60%), and a wider
+# gap between the months' scale and the totals
+SCALE_GAP = 14
+SCALE_WIDTH = 60
+TABLES_GAP = SCALE_GAP + SCALE_WIDTH + 30
 LABEL_CHAR_WIDTH = 7  # the instruments' names at the left (12-pixel font): their space from the longest one
 TOP_MARGIN = 60  # the months' titles
 TOTAL_COLUMN = 'Last 12 months'
@@ -45,7 +49,9 @@ def get_fig_market_returns(returns: pd.DataFrame, totals: pd.Series, instruments
     in groups, each under a title row.
     """
     labels, monthly, total = [], [], []
-    columns = list(returns.columns)
+    columns = [
+        c for c in returns.columns if returns[c].notna().any()
+    ]  # a month not started yet (e.g. on 1 Jan) left out
     for group in dict.fromkeys(i.group for i in instruments):
         labels.append(f'<b>{group}</b>')  # a title row, without values
         monthly.append([np.nan] * len(columns))
@@ -59,17 +65,18 @@ def get_fig_market_returns(returns: pd.DataFrame, totals: pd.Series, instruments
     month_labels = [p.strftime('%b %y') for p in columns]
 
     months_width = CELL_WIDTH * len(columns)
-    plot_width = months_width + COLORBAR_SPACE + TOTAL_WIDTH
+    plot_width = months_width + TABLES_GAP + TOTAL_WIDTH
     fig = make_subplots(
         rows=1,
         cols=2,
         shared_yaxes=True,
         column_widths=[months_width, TOTAL_WIDTH],
-        horizontal_spacing=COLORBAR_SPACE / plot_width,
+        horizontal_spacing=TABLES_GAP / plot_width,
     )
-    for col, values, x, colorbar_x in [(1, monthly, month_labels, None), (2, total, [TOTAL_COLUMN], 1.0)]:
+    # the left edge of each scale, SCALE_GAP after its table (in fractions of the tables' width)
+    scales = [(months_width + SCALE_GAP) / plot_width, (plot_width + SCALE_GAP) / plot_width]
+    for col, values, x, scale_x in [(1, monthly, month_labels, scales[0]), (2, total, [TOTAL_COLUMN], scales[1])]:
         limit = scale_limit(values)
-        domain = fig.layout[f'xaxis{"" if col == 1 else col}'].domain
         fig.add_trace(
             go.Heatmap(
                 z=values,
@@ -86,11 +93,12 @@ def get_fig_market_returns(returns: pd.DataFrame, totals: pd.Series, instruments
                 xgap=1,
                 ygap=1,
                 colorbar={
-                    'x': colorbar_x if colorbar_x is not None else domain[1] + 0.005,
+                    'x': scale_x,
+                    'xanchor': 'left',
+                    'xpad': 0,
                     'tickformat': '+.0%',
                     'thickness': 12,
                     'len': 0.6,
-                    'xpad': 4,
                 },
             ),
             row=1,
@@ -104,9 +112,9 @@ def get_fig_market_returns(returns: pd.DataFrame, totals: pd.Series, instruments
     fig.update_layout(
         template=LAYOUT_TEMPLATE,
         autosize=False,
-        width=left + plot_width + COLORBAR_SPACE,
+        width=left + plot_width + SCALE_GAP + SCALE_WIDTH,
         height=ROW_HEIGHT * len(labels) + TOP_MARGIN + 10,
-        margin={'l': left, 'r': COLORBAR_SPACE, 't': TOP_MARGIN, 'b': 10},
+        margin={'l': left, 'r': SCALE_GAP + SCALE_WIDTH, 't': TOP_MARGIN, 'b': 10},
     )
     return fig
 

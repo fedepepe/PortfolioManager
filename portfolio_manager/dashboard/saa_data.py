@@ -6,6 +6,7 @@ import json
 import logging
 import math
 import os
+import re
 import shutil
 import threading
 from dataclasses import dataclass, replace
@@ -13,6 +14,7 @@ from functools import lru_cache
 
 import pandas as pd
 
+from portfolio_manager.analytics.classification import classify_name
 from portfolio_manager.analytics.metrics import PerfDataTabs, compute_portfolio_metrics
 from portfolio_manager.analytics.saa import CANDIDATES_SHOWN, bucket_candidates
 from portfolio_manager.backtest.saa import comparison_navs, saa_backtest_name
@@ -20,7 +22,9 @@ from portfolio_manager.backtest.workflows import BACKTESTS, account_benchmark, l
 from portfolio_manager.config.account_settings import Benchmark, BenchmarkComponent
 from portfolio_manager.config.accounts import Account
 from portfolio_manager.config.allocations import (
+    ASSET_CLASSES,
     PRESETS,
+    REBALANCING_FREQ_LABELS,
     TOLERANCE,
     Allocation,
     AllocationInstrument,
@@ -29,7 +33,14 @@ from portfolio_manager.config.allocations import (
 )
 from portfolio_manager.config.settings import DATA_DIR
 from portfolio_manager.storage.files import remove_file, to_file_name
-from portfolio_manager.storage.queries import query_first_close_dates
+from portfolio_manager.storage.queries import (
+    list_allocations,
+    query_allocation,
+    query_etf_classes,
+    query_first_close_dates,
+    query_listing_isins,
+    query_yahoo_instruments,
+)
 from portfolio_manager.storage.tables import derived_folder, has_tables, load_attributes, load_tables, save_tables
 from portfolio_manager.utils.locks import key_lock
 
@@ -49,6 +60,8 @@ COMPARISON_VERSION = 2  # saved comparisons of an older version are computed aga
 CASH_LABEL = 'Cash'  # column of the cash in the weights of a backtest
 # a backtest starting this much after the first prices of its last instrument waited for the optimizer's history
 OPTIMIZER_HISTORY_GAP_DAYS = 20
+BENCHMARK_COPY_NAME = 'Benchmark variation'  # the name of the benchmark loaded as an allocation (changed if taken)
+ISIN_PATTERN = re.compile(r'^[A-Z]{2}[A-Z0-9]{9}[0-9]$')
 
 
 def new_allocation() -> Allocation:
@@ -255,6 +268,86 @@ def benchmark_from_allocation(allocation: Allocation) -> Benchmark:
         if weight > 0
     ]
     return Benchmark(components=components, rebalancing_freq=allocation.rebalancing_freq)
+
+
+def _free_name(names: list[str]) -> str:
+    """BENCHMARK_COPY_NAME, followed by a number if an allocation already has it (e.g. Benchmark variation 2)."""
+    taken = {n.casefold() for n in names}
+    name, number = BENCHMARK_COPY_NAME, 2
+    while name.casefold() in taken:
+        name, number = f'{BENCHMARK_COPY_NAME} {number}', number + 1
+    return name
+
+
+def _component_classes(components: list[BenchmarkComponent]) -> dict[str, tuple[str | None, str | None]]:
+    """The ISIN and asset class of each instrument of a benchmark (by listing): the ISIN searched or that of the
+    products mapped to the listing, the class of its fund in the ETF catalog, otherwise the class named in the
+    listing's name (None if none is found).
+    """
+    tickers = [c.ticker for c in components]
+    isins = query_listing_isins(tickers)
+    for c in components:
+        if ISIN_PATTERN.match(c.search.strip()):
+            isins[c.ticker] = c.search.strip()
+    classes = query_etf_classes(list(isins.values()))['asset_class'].to_dict()
+    names = query_yahoo_instruments(tickers)
+    found = {}
+    for ticker in tickers:
+        isin = isins.get(ticker)
+        asset_class = classes.get(isin)
+        if asset_class is None and ticker in names.index:
+            for name in (names.loc[ticker, 'name_long'], names.loc[ticker, 'name_short']):
+                named = classify_name(name, None) if isinstance(name, str) else None
+                if named is not None:
+                    asset_class = named.value
+                    break
+        found[ticker] = (isin, asset_class if asset_class in ASSET_CLASSES else None)
+    return found
+
+
+def allocation_from_benchmark(account: Account) -> Allocation:
+    """The benchmark of the account as an allocation to change and backtest, under a new name (BENCHMARK_COPY_NAME):
+    a copy of the saved allocation it was set from if one matches it, otherwise its instruments in their asset classes
+    (not split), the class weights the sums of their instruments', with manual weights and the benchmark's
+    rebalancing. ValueError if the account has no benchmark or the class of an instrument is unknown.
+    """
+    benchmark = account_benchmark(account)
+    names = list_allocations(account.name)
+    for name in names:
+        allocation = query_allocation(account.name, name)
+        if (
+            allocation is not None
+            and can_be_benchmark(allocation)
+            and benchmark_from_allocation(allocation) == benchmark
+        ):
+            allocation.name = _free_name(names)
+            return allocation
+    components = [c for c in benchmark.components if c.weight > 0]
+    missing = [c.label for c in components if not c.ticker]
+    if missing:
+        raise ValueError(f'No Yahoo Finance listing found yet for {", ".join(missing)} of the benchmark')
+    found = _component_classes(components)
+    unknown = [c.label for c in components if found[c.ticker][1] is None]
+    if unknown:
+        raise ValueError(f'The asset class of {", ".join(unknown)} of the benchmark is unknown')
+    targets: dict[str, float] = {}
+    for c in components:
+        asset_class = found[c.ticker][1]
+        targets[asset_class] = targets.get(asset_class, 0.0) + c.weight
+    instruments = [
+        AllocationInstrument(
+            c.ticker, found[c.ticker][0], found[c.ticker][1], None, c.weight / targets[found[c.ticker][1]]
+        )
+        for c in components
+    ]
+    freq = benchmark.rebalancing_freq if benchmark.rebalancing_freq in REBALANCING_FREQ_LABELS else 'Q'
+    return Allocation(
+        name=_free_name(names),
+        class_targets={c: targets[c] for c in ASSET_CLASSES if c in targets},
+        instruments=instruments,
+        weight_mode='manual',
+        rebalancing_freq=freq,
+    )
 
 
 def benchmark_key(account: Account) -> str:

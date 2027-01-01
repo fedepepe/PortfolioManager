@@ -17,6 +17,7 @@ WEIGHT_MODES = ('manual', 'optimize')
 SPLITS = ('region', 'sub_class')
 TOLERANCE = 1e-6  # of the sums of weights
 NAME_FORBIDDEN = '/\\:*?"<>|'  # characters a name may not contain (it names the files of its backtest)
+BENCHMARK_NAME = 'Benchmark'  # the entry of the SAA page that loads the account's benchmark: no allocation takes it
 # the macro asset classes, in their order (the classes of analytics.classification)
 ASSET_CLASSES = [
     'Equity',
@@ -108,6 +109,8 @@ class Allocation:
             found.append('The allocation needs a name')
         elif any(c in self.name for c in NAME_FORBIDDEN):
             found.append(f'The name must not contain any of {" ".join(NAME_FORBIDDEN)}')
+        elif self.name.strip().casefold() == BENCHMARK_NAME.casefold():
+            found.append(f'"{BENCHMARK_NAME}" is the name of the benchmark entry: choose another name')
         if any(w < 0 for w in self.class_targets.values()) or abs(sum(self.class_targets.values()) - 1) > TOLERANCE:
             total = percent_text(sum(self.class_targets.values()))
             found.append(f'The asset class weights add up to {total}, not 100%')

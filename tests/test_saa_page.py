@@ -310,3 +310,92 @@ def test_backtest_series_shown_allocation_portfolio_benchmark():
 
     assert shown_order(['Allocation', 'Benchmark', 'Portfolio']) == ['Allocation', 'Portfolio', 'Benchmark']
     assert shown_order(['Allocation', 'Benchmark']) == ['Allocation', 'Benchmark']  # no saved portfolio backtest
+
+
+def test_the_benchmark_loaded_as_a_copy_of_the_allocation_it_was_set_from(temp_db):
+    import portfolio_manager.storage.queries as sql
+
+    sql.save_allocation(CHF.name, balanced())
+    sql.save_benchmark(CHF.name, data.benchmark_from_allocation(balanced()))
+    loaded = data.allocation_from_benchmark(CHF)
+    assert loaded.name == 'Benchmark variation'  # a new name: saving it keeps the allocation it came from
+    assert (loaded.splits, loaded.buckets, loaded.instruments) == (
+        balanced().splits,
+        balanced().buckets,
+        balanced().instruments,
+    )
+    assert data.benchmark_from_allocation(loaded) == sql.query_benchmark(CHF.name)  # backtested, it is the benchmark
+    loaded.name = 'benchmark variation'
+    sql.save_allocation(CHF.name, loaded)
+    assert data.allocation_from_benchmark(CHF).name == 'Benchmark variation 2'  # the name taken
+
+
+def test_a_benchmark_not_set_from_an_allocation_loaded_by_asset_class(temp_db, monkeypatch):
+    import portfolio_manager.storage.queries as sql
+    from portfolio_manager.config.account_settings import Benchmark, BenchmarkComponent
+
+    components = [
+        BenchmarkComponent('IWDC', 'IE00B8BVCK12', 0.6, 'IWDC.SW'),
+        BenchmarkComponent('HYLD', 'HYLD.L', 0.2, 'HYLD.L'),
+        BenchmarkComponent('STHC', 'STHC.SW', 0.2, 'STHC.SW'),
+    ]
+    sql.save_benchmark(CHF.name, Benchmark(components, rebalancing_freq='M'))
+    # the ISIN searched (IWDC) or of the products mapped to the listing (STHC), its class in the catalog; HYLD only by
+    # the name of its listing
+    monkeypatch.setattr(data, 'query_listing_isins', lambda tickers: {'STHC.SW': 'IE00BWC52G65'})
+    catalog = pd.DataFrame({'asset_class': ['Equity', 'Fixed Income']}, index=['IE00B8BVCK12', 'IE00BWC52G65'])
+    monkeypatch.setattr(data, 'query_etf_classes', lambda isins: catalog.loc[[i for i in isins if i in catalog.index]])
+    names = pd.DataFrame(
+        {'name_short': ['ISHARES GLBL HY CP'], 'name_long': ['iShares Global High Yield Corp Bond UCITS ETF']},
+        index=['HYLD.L'],
+    )
+    monkeypatch.setattr(data, 'query_yahoo_instruments', lambda tickers: names)
+    loaded = data.allocation_from_benchmark(CHF)
+    assert loaded.class_targets == {'Equity': 0.6, 'Fixed Income': pytest.approx(0.4)} and loaded.splits == {}
+    assert [(i.ticker, i.isin, i.asset_class, i.bucket, round(i.weight, 6)) for i in loaded.instruments] == [
+        ('IWDC.SW', 'IE00B8BVCK12', 'Equity', None, 1.0),
+        ('HYLD.L', None, 'Fixed Income', None, 0.5),
+        ('STHC.SW', 'IE00BWC52G65', 'Fixed Income', None, 0.5),
+    ]
+    assert loaded.rebalancing_freq == 'M' and loaded.weight_mode == 'manual' and loaded.problems() == []
+    weights = {c.ticker: round(c.weight, 6) for c in data.benchmark_from_allocation(loaded).components}
+    assert weights == {'IWDC.SW': 0.6, 'HYLD.L': 0.2, 'STHC.SW': 0.2}
+    # an instrument of unknown class: not loaded, the reason given
+    monkeypatch.setattr(data, 'query_yahoo_instruments', lambda tickers: names.iloc[:0])
+    with pytest.raises(ValueError, match='asset class of HYLD'):
+        data.allocation_from_benchmark(CHF)
+
+
+def test_benchmark_is_a_name_no_allocation_takes():
+    allocation = balanced()
+    allocation.name = ' benchmark '
+    assert any('benchmark entry' in p for p in allocation.problems())
+
+
+def test_the_benchmark_entry_of_the_allocations_list(temp_db, monkeypatch):
+    from types import SimpleNamespace
+
+    from dash import no_update
+
+    import portfolio_manager.dashboard.saa_page as page
+    import portfolio_manager.storage.queries as sql
+
+    monkeypatch.setattr(page, 'get_account', lambda name: CHF)
+    monkeypatch.setattr(page, 'warm_up', lambda account, allocation: None)
+    monkeypatch.setattr(page, 'ctx', SimpleNamespace(triggered_id='saa-select'))
+    sql.save_allocation(CHF.name, balanced())
+    sql.save_benchmark(CHF.name, data.benchmark_from_allocation(balanced()))
+    options = page._options(sql.list_allocations(CHF.name))
+    assert [o['label'] for o in options] == ['Benchmark', 'Balanced', '+ New allocation']
+    out = page.load_allocation(CHF.name, page.BENCHMARK, balanced().to_dict())
+    loaded, backtested, value, name, status = out[0], out[2], out[4], out[5], out[-1]
+    assert loaded['name'] == name == 'Benchmark variation' and value == page.BENCHMARK and backtested is None
+    assert 'Benchmark loaded' in status
+    assert page.enable_delete(page.BENCHMARK) and page.enable_delete(page.NEW) and not page.enable_delete('Balanced')
+    # without a listing for an instrument of the benchmark: the allocation shown stays, the reason shown
+    from portfolio_manager.config.account_settings import Benchmark, BenchmarkComponent
+
+    sql.save_benchmark(CHF.name, Benchmark([BenchmarkComponent('X', 'IE00B8BVCK12', 1.0)]))
+    out = page.load_allocation(CHF.name, page.BENCHMARK, balanced().to_dict())
+    assert out[4] == 'Balanced' and out[0] is no_update and 'Benchmark not loaded' in out[-1].children
+

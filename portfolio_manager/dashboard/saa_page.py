@@ -26,6 +26,7 @@ from portfolio_manager.backtest.workflows import account_benchmark, refresh_benc
 from portfolio_manager.config.accounts import Account, get_account, list_accounts
 from portfolio_manager.config.allocations import (
     ASSET_CLASSES,
+    BENCHMARK_NAME,
     PRESETS,
     REBALANCING_FREQ_LABELS,
     Allocation,
@@ -51,6 +52,7 @@ from portfolio_manager.dashboard.saa_data import (
     ALLOCATION_LABEL,
     SPLIT_OPTIONS,
     SavedBacktest,
+    allocation_from_benchmark,
     benchmark_from_allocation,
     bucket_key,
     can_be_benchmark,
@@ -85,6 +87,10 @@ from portfolio_manager.storage.queries import (
 logger = logging.getLogger(__name__)
 
 NEW = '__new__'  # the "new allocation" entry of the allocations dropdown
+BENCHMARK = (
+    '__benchmark__'  # its entry loading the account's benchmark as a new allocation (see allocation_from_benchmark)
+)
+NOT_SAVED = (None, NEW, BENCHMARK)  # the entries without a saved allocation
 STEPS = {
     'classes': '1 · Asset classes',
     'splits': '2 · Sub-classes',
@@ -654,7 +660,9 @@ def _ids(states: list[dict]) -> list[str]:
 
 
 def _options(names: list[str]) -> list[dict]:
-    return [{'label': n, 'value': n} for n in names] + [{'label': '+ New allocation', 'value': NEW}]
+    return [{'label': BENCHMARK_NAME, 'value': BENCHMARK}, *({'label': n, 'value': n} for n in names)] + [
+        {'label': '+ New allocation', 'value': NEW}
+    ]
 
 
 @callback(
@@ -681,26 +689,41 @@ def select_account_saa(account_name: str, built: dict | None) -> tuple[str, dict
     Output('saa-name', 'value'),
     *[Output(i, 'value') for i in CLASS_INPUTS],
     *[Output(i, 'value') for i in SETTINGS_INPUTS],
+    Output('saa-status', 'children', allow_duplicate=True),
     Input('saa-account', 'value'),
     Input('saa-select', 'value'),
     State('saa-allocation', 'data'),
+    prevent_initial_call='initial_duplicate',
 )
 def load_allocation(account_name: str, selected: str | None, current: dict | None) -> tuple:
     """Load the chosen allocation of the account (the last saved one when the account changes, or a new one) and fill
     the controls of the steps with it; its saved backtest counts as the backtest of the allocation as saved. Choosing
-    the allocation already shown (e.g. after it was saved) loads nothing.
+    the allocation already shown (e.g. after it was saved) loads nothing. The Benchmark entry loads the account's
+    benchmark as a new allocation, not saved; if it cannot, the allocation shown stays and the reason is shown.
     """
     if ctx.triggered_id == 'saa-select' and current is not None and selected == current.get('name'):
         raise PreventUpdate
     names = list_allocations(account_name)
     if ctx.triggered_id != 'saa-select' or selected is None:
         selected = names[0] if names else NEW
-    allocation = query_allocation(account_name, selected) if selected != NEW else None
-    if allocation is None:
-        allocation, selected = new_allocation(), NEW
-    data = allocation.to_dict()
     account = get_account(account_name)
-    backtested = data if has_saved_backtest(account, allocation.name) else None
+    status = None
+    if selected == BENCHMARK:
+        try:
+            allocation = allocation_from_benchmark(account)
+        except ValueError as e:
+            shown = (current or {}).get('name')
+            problem = html.Span(f'Benchmark not loaded: {e}', className='text-danger')
+            back = shown if shown in names else NEW
+            return (*[no_update] * 4, back, *[no_update] * (1 + len(CLASS_INPUTS) + len(SETTINGS_INPUTS)), problem)
+        status = f'Benchmark loaded as "{allocation.name}": change it, backtest it, save it'
+    else:
+        allocation = query_allocation(account_name, selected) if selected != NEW else None
+        if allocation is None:
+            allocation, selected = new_allocation(), NEW
+    data = allocation.to_dict()
+    # a benchmark loaded is not saved: no saved backtest is its backtest
+    backtested = data if selected != BENCHMARK and has_saved_backtest(account, allocation.name) else None
     warm_up(account, allocation)  # steps 3 and 4 computed in the background, ready when they are shown
     settings = allocation.settings
     return (
@@ -719,6 +742,7 @@ def load_allocation(account_name: str, selected: str | None, current: dict | Non
         None if settings.max_asset_exposure >= 1.0 else pct(settings.max_asset_exposure),
         pct(settings.max_vol),
         pct(settings.target_vol),
+        status,
     )
 
 
@@ -1101,7 +1125,7 @@ def ask_delete(n_clicks, selected: str | None, account_name: str) -> tuple:
     """
     if not n_clicks:
         raise PreventUpdate
-    if selected in (None, NEW):
+    if selected in NOT_SAVED:
         return False, no_update, html.Span('Nothing to delete: this allocation is not saved', className='text-warning')
     backtest = ' and its saved backtest' if has_saved_backtest(get_account(account_name), selected) else ''
     return True, f'Delete the allocation "{selected}" of {account_name}{backtest}?\n\nThis cannot be undone.', None
@@ -1117,11 +1141,17 @@ def ask_delete(n_clicks, selected: str | None, account_name: str) -> tuple:
 )
 def delete(submitted, selected: str | None, account_name: str) -> tuple:
     """Delete the saved allocation shown and its saved backtest once confirmed (then a new one is shown)."""
-    if not submitted or selected in (None, NEW):
+    if not submitted or selected in NOT_SAVED:
         raise PreventUpdate
     delete_allocation(account_name, selected)
     removed = delete_saved_backtest(get_account(account_name), selected)
     return f'Deleted {selected}' + (' and its backtest' if removed else ''), NEW
+
+
+@callback(Output('saa-delete', 'disabled'), Input('saa-select', 'value'))
+def enable_delete(selected: str | None) -> bool:
+    """Delete only a saved allocation (not a new one, nor the benchmark loaded)."""
+    return selected in NOT_SAVED
 
 
 @callback(Output('saa-benchmark', 'disabled'), Input('saa-allocation', 'data'))

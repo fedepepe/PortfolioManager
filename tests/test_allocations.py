@@ -59,9 +59,25 @@ def test_only_the_instruments_shown_are_saved(temp_db):
 
 def test_asset_classes_and_class_bounds_for_an_optimization():
     allocation = balanced()
-    assert allocation.asset_classes()['CHSPI.SW'] == 'Equity'
-    # the classes with a target, plus or minus the tolerance (Crypto at 0% has none)
+    # each instrument in its class, and in its sub-class if its class is divided
+    assert allocation.asset_classes()['CHSPI.SW'] == ('Equity', 'Equity · Switzerland')
+    assert allocation.asset_classes()['IEF'] == ('Fixed Income',)
+    # the classes with a target, plus or minus the tolerance (Crypto at 0% has none); sub-classes unconstrained
     assert allocation.class_bounds() == {'Equity': pytest.approx((0.5, 0.7)), 'Fixed Income': pytest.approx((0.3, 0.5))}
+
+
+def test_sub_class_bounds_and_unconstrained_levels():
+    allocation = balanced()  # Equity 60%: Switzerland 20% of it (12% of the portfolio), Global 80% (48%)
+    allocation.settings.sub_class_tolerance = 0.02
+    bounds = allocation.class_bounds()
+    assert bounds['Equity · Switzerland'] == pytest.approx((0.10, 0.14))
+    assert bounds['Equity · Global'] == pytest.approx((0.46, 0.50))
+    assert bounds['Equity'] == pytest.approx((0.5, 0.7))
+    allocation.settings.class_tolerance = None  # the classes free, the sub-classes still bounded
+    assert set(allocation.class_bounds()) == {'Equity · Switzerland', 'Equity · Global'}
+    allocation.settings.sub_class_tolerance = None
+    assert allocation.class_bounds() == {}  # an optimization without constraints on the classes
+    assert allocation.problems() == []
 
 
 @pytest.mark.parametrize(

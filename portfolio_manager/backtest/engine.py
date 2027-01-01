@@ -88,6 +88,9 @@ def backtest_portfolio(
     close_adj_df: pd.DataFrame | None = None,
     freq_rebalancing: str | None = None,
     id_symbol_map: dict | None = None,
+    txn_costs_prop_bp: float = 10,
+    txn_costs_fixed: float = 0.0,
+    txn_costs_max: float | None = None,
 ) -> PortfolioBacktestData:
     """Daily simulation of a portfolio driven by one of (in order of precedence): target weights (a frame by date, or
     fixed weights rebalanced every freq_rebalancing), target units by date, or the trades of an account (ledger trades,
@@ -100,7 +103,9 @@ def backtest_portfolio(
     the legs the cost of the conversion, an other account cost). An account keeps its cash in each currency of these
     flows (initial_cash_balance: in the base currency), valued at the rates of fx_rates_df. Its cash result, a column
     of the cumulative PnL: the interest and the currency result (see AccountPortfolio). Simulated portfolios keep the
-    base currency only.
+    base currency only, and pay transaction costs on their trades: txn_costs_prop_bp basis points of the value of
+    each, plus txn_costs_fixed (base currency) for each instrument traded, at most txn_costs_max for each (None: no
+    cap).
 
     The yields of each instrument and year are on the average cost of its units held: the dividends (yield_dividends)
     and the whole PnL (yield_total), both with the currency effects on the cash of the instrument's dividends.
@@ -124,7 +129,9 @@ def backtest_portfolio(
         if f is not None
     ]
     foreign = _foreign_currencies(flows, curr_base) if account is not None else []
-    portfolio = _build_portfolio(prices_df, account, curr_base, initial_cash_balance, foreign)
+    portfolio = _build_portfolio(
+        prices_df, account, curr_base, initial_cash_balance, foreign, txn_costs_prop_bp, txn_costs_fixed, txn_costs_max
+    )
     rebalancing_dates = _rebalancing_dates(prices_df.index, freq_rebalancing)
     trade_dates = set(trades_df['day']) if trades_df is not None else set()
     records = _DailyRecords.empty(prices_df)
@@ -198,6 +205,9 @@ def _build_portfolio(
     curr_base: Currencies,
     initial_cash_balance: float,
     foreign_currencies: list[str],
+    txn_costs_prop_bp: float = 10,
+    txn_costs_fixed: float = 0.0,
+    txn_costs_max: float | None = None,
 ) -> PortfolioGeneric:
     """An account replays its trades; otherwise a simulated portfolio rebalanced to targets."""
     tickers = prices_df.columns.to_list()
@@ -212,7 +222,9 @@ def _build_portfolio(
         tickers=tickers,
         base_currency=curr_base,
         initial_cash_balance=initial_cash_balance,
-        txn_costs_prop_bp=10,
+        txn_costs_prop_bp=txn_costs_prop_bp,
+        txn_costs_fixed=txn_costs_fixed,
+        txn_costs_max=txn_costs_max,
         max_target_dev=0.01,
         min_cash_amount=0.0,
         min_cash_ratio=0.001,  # 0.1% of the NAV kept in cash to pay the transaction costs

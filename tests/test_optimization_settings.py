@@ -65,3 +65,15 @@ def test_validation_messages(settings, message):
 
 def test_valid_settings():
     assert OptimizationSettings().validate() is None
+
+
+def test_blank_tolerances_mean_no_constraint():
+    settings = OptimizationSettings(class_tolerance=None, sub_class_tolerance=0.0)
+    back = OptimizationSettings.from_series(settings.to_series())
+    assert back.class_tolerance is None and back.sub_class_tolerance == 0.0
+    assert 'class_tolerance' not in settings.extra_args() and 'sub_class_tolerance' not in settings.extra_args()
+    # saved before the sub-class tolerance existed: none
+    assert (
+        OptimizationSettings.from_series(settings.to_series().drop('sub_class_tolerance')).sub_class_tolerance is None
+    )
+    assert 'Sub-class tolerance' in OptimizationSettings(sub_class_tolerance=1.5).validate()

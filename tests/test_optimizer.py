@@ -222,3 +222,40 @@ def test_every_method_respects_the_class_ranges(prices, method):
     by_class = class_weights(result.weights)
     assert by_class['Equity'].between(0.55 - 1e-6, 0.65 + 1e-6).all()
     assert by_class['Fixed Income'].between(0.35 - 1e-6, 0.45 + 1e-6).all()
+
+
+GROUPS = {'A0': ('Equity', 'Equity · Swiss'), 'A1': ('Equity', 'Equity · Global'), 'A2': ('Bonds',), 'A3': ('Bonds',)}
+GROUP_BOUNDS = {'Equity': (0.55, 0.65), 'Equity · Swiss': (0.1, 0.14), 'Bonds': (0.35, 0.45)}
+
+
+def test_equal_weight_with_sub_classes_gives_each_its_target_and_the_class_the_rest(prices):
+    optimizer = po.PortfolioOptimizer(
+        optimization_type=AllocationStrats.EQUAL_WEIGHT,
+        returns=prices.pct_change(),
+        bounds_weights=(0.0, 1.0),
+        asset_classes=GROUPS,
+        class_bounds=GROUP_BOUNDS,
+    )
+    weights = optimizer.compute_optimized_portfolio()
+    assert weights.to_dict() == pytest.approx({'A0': 0.12, 'A1': 0.48, 'A2': 0.2, 'A3': 0.2})
+
+
+@pytest.mark.parametrize('method', [AllocationStrats.MIN_VAR, AllocationStrats.RISK_PARITY])
+def test_an_asset_bounded_by_its_class_and_its_sub_class(prices, method):
+    settings = OptimizationSettings(method=method, max_asset_exposure=1.0, min_pf_exposure=1.0, max_vol=None)
+    extra_args = settings.extra_args()
+    extra_args['asset_classes'] = GROUPS
+    extra_args['class_bounds'] = GROUP_BOUNDS
+    result = compute_weights_optim_portfolio(
+        allocation_method=method,
+        prices=prices,
+        sampling_freq='B',
+        optimization_freq='M',
+        extra_args=extra_args,
+        start_date=LATE_START,
+    )
+    assert not result.failed_dates
+    w = result.weights
+    assert w['A0'].between(0.1 - 1e-6, 0.14 + 1e-6).all()
+    assert (w['A0'] + w['A1']).between(0.55 - 1e-6, 0.65 + 1e-6).all()
+    assert (w['A2'] + w['A3']).between(0.35 - 1e-6, 0.45 + 1e-6).all()

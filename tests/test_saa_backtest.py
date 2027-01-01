@@ -124,3 +124,38 @@ def test_optimized_weights_from_the_first_day_with_enough_history(prices):
     assert result.weights.index[0] == start and not result.failed_dates
     # invested from the first day (0.1% kept in cash for the transaction costs), not waiting for the first quarter end
     assert result.backtest.effective_weights['Cash'].iloc[0] < 0.002
+
+
+def test_the_transaction_costs_of_the_allocation_are_paid_and_saved(prices):
+    free, costly = allocation(), allocation()
+    free.txn_cost_prop = 0.0
+    costly.txn_cost_prop, costly.txn_cost_fixed = 0.01, 100.0  # 1% of each trade and 100 CHF per instrument traded
+    paid = {}
+    for label, portfolio in (('free', free), ('costly', costly)):
+        result = saa.backtest_allocation(CHF, portfolio, save=False).backtest
+        paid[label] = -result.transaction_costs.to_numpy().sum()
+    assert paid['free'] == pytest.approx(0.0)
+    assert paid['costly'] > 0.01 * 1e6  # at least 1% of the first purchases, of the 1,000,000 invested
+    costly.name = 'Costly'
+    sql.save_allocation(CHF.name, costly)
+    back = sql.query_allocation(CHF.name, 'Costly')
+    assert (back.txn_cost_prop, back.txn_cost_fixed) == (0.01, 100.0)
+    assert Allocation.from_dict(costly.to_dict()).txn_cost_fixed == 100.0
+    costly.txn_cost_prop = 0.2
+    assert 'proportional transaction costs' in costly.problems()[0]
+
+
+def test_the_initial_capital_and_the_fee_cap_of_the_allocation(prices):
+    small, capped = allocation(), allocation()
+    small.initial_capital = 10_000.0
+    result = saa.backtest_allocation(CHF, small, save=False).backtest
+    assert result.nav[0] == pytest.approx(10_000.0, rel=0.01)  # invested less the first costs
+    capped.txn_cost_prop, capped.txn_cost_max = 0.01, 5.0  # 1% of each trade, at most 5 CHF per instrument traded
+    costs = -saa.backtest_allocation(CHF, capped, save=False).backtest.transaction_costs.to_numpy()
+    assert costs.max() == pytest.approx(5.0)
+    capped.name = 'Capped'
+    sql.save_allocation(CHF.name, capped)
+    back = sql.query_allocation(CHF.name, 'Capped')
+    assert (back.txn_cost_max, back.initial_capital) == (5.0, 1e6)
+    capped.initial_capital = 0.0
+    assert 'initial capital' in ' '.join(capped.problems())

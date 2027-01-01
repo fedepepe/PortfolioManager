@@ -399,3 +399,55 @@ def test_the_benchmark_entry_of_the_allocations_list(temp_db, monkeypatch):
     out = page.load_allocation(CHF.name, page.BENCHMARK, balanced().to_dict())
     assert out[4] == 'Balanced' and out[0] is no_update and 'Benchmark not loaded' in out[-1].children
 
+
+def test_weights_of_steps_1_and_2_marked_as_overridden_by_an_optimization(monkeypatch):
+    from types import SimpleNamespace
+
+    import portfolio_manager.dashboard.saa_page as page
+
+    notes = [{'id': {'type': 'saa-overridden', 'index': i}} for i in ('Equity', 'Crypto', 'Equity|Global')]
+    inputs = [
+        None,
+        [{'id': {'index': 'Equity'}, 'value': 60}, {'id': {'index': 'Crypto'}, 'value': None}],
+        [{'id': {'index': 'Equity|Global'}, 'value': 100}],
+    ]
+    monkeypatch.setattr(page, 'ctx', SimpleNamespace(outputs_list=notes, inputs_list=inputs))
+    assert page.show_overridden('optimize', [60, None], [100]) == [page.OVERRIDDEN, '', page.OVERRIDDEN]
+    assert page.show_overridden('manual', [60, None], [100]) == ['', '', '']
+    allocation = balanced()
+    allocation.weight_mode = 'optimize'
+    allocation.settings.class_tolerance, allocation.settings.sub_class_tolerance = None, 0.02
+    assert page.tolerances_text(allocation) == 'classes free, sub-classes ±2%'
+    rows = dict((label, weight) for _, label, weight in data.summary_rows(allocation))
+    assert rows['Equity'] == 'optimized' and rows['Switzerland'] == '13%–17%'  # 15% of the portfolio ± 2
+
+
+def test_the_initial_capital_shown_and_read_with_thousands_separators():
+    from portfolio_manager.dashboard.saa_page import capital_text, parse_capital
+
+    assert capital_text(1e6) == '1.000.000'
+    assert capital_text(25_000.0) == '25.000'
+    for typed in ('1.000.000', "1'000'000", '1,000,000', '1000000', ' 1 000 000 '):
+        assert parse_capital(typed) == 1e6
+    assert parse_capital('') == 1e6  # empty: the default
+    assert parse_capital('abc') is None
+    assert parse_capital('0') is None
+
+
+def test_each_constraint_has_a_button_emptying_it():
+    from portfolio_manager.dashboard.saa_page import CLEARABLE_INPUTS, backtest_section
+
+    ids = set()
+
+    def walk(component):
+        if isinstance(component, (list, tuple)):
+            for child in component:
+                walk(child)
+        elif hasattr(component, 'to_plotly_json'):
+            if isinstance(getattr(component, 'id', None), str):
+                ids.add(component.id)
+            walk(getattr(component, 'children', None))
+
+    walk(backtest_section())
+    assert {f'{c}-clear' for c in CLEARABLE_INPUTS} <= ids
+    assert set(CLEARABLE_INPUTS) <= ids

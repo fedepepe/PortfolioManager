@@ -28,7 +28,7 @@ class PortfolioGeneric:
         name: str = 'Portfolio',
         initial_cash_balance: float = 1e6,
         max_target_dev: float = 0.0,
-        txn_costs_prop_bp: int = 0,  # proportional transaction costs in basis points
+        txn_costs_prop_bp: float = 0,  # proportional transaction costs in basis points
         txn_costs_fixed: float = 0.0,  # fixed transaction costs per asset traded
         txn_costs_max: float | None = None,  # max transaction costs per asset traded (None: no cap)
         min_cash_amount: float = 0.0,

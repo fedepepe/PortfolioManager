@@ -29,6 +29,7 @@ from portfolio_manager.config.allocations import (
     Allocation,
     AllocationInstrument,
     Bucket,
+    part_key,
     percent_text,
 )
 from portfolio_manager.config.settings import DATA_DIR
@@ -360,9 +361,15 @@ def benchmark_key(account: Account) -> str:
 
 
 # SUMMARY
+def range_text(bounds: tuple[float, float] | None) -> str:
+    """The range of a class or part of an optimization, e.g. 55%–65% ('optimized' without a constraint)."""
+    return 'optimized' if bounds is None else f'{percent_text(bounds[0])}–{percent_text(bounds[1])}'
+
+
 def summary_rows(allocation: Allocation) -> list[tuple[int, str, str]]:
     """The allocation as indented rows (level, label, weight): classes, their parts and their instruments, with the
-    weights in the portfolio (manual weights), or the class ranges (optimized weights).
+    weights in the portfolio (manual weights), or the ranges of the classes and parts with a tolerance (optimized
+    weights; 'optimized' for those without).
     """
     rows = []
     manual = allocation.weight_mode == 'manual'
@@ -370,15 +377,15 @@ def summary_rows(allocation: Allocation) -> list[tuple[int, str, str]]:
     bounds = allocation.class_bounds()
     for asset_class in allocation.active_classes():
         target = allocation.class_targets[asset_class]
-        if manual or asset_class not in bounds:
+        if manual:
             rows.append((0, asset_class, percent_text(target)))
         else:
-            low, high = bounds[asset_class]
-            rows.append((0, asset_class, f'{percent_text(low)}–{percent_text(high)}'))
+            rows.append((0, asset_class, range_text(bounds.get(asset_class))))
         for bucket in allocation.class_buckets(asset_class):
             level = 1
             if bucket.value is not None:
-                rows.append((1, bucket.value, percent_text(target * bucket.weight) if manual else ''))
+                part = bounds.get(part_key(asset_class, bucket.value))
+                rows.append((1, bucket.value, percent_text(target * bucket.weight) if manual else range_text(part)))
                 level = 2
             for instrument in allocation.bucket_instruments(asset_class, bucket.value):
                 weight = percent_text(weights[instrument.ticker]) if manual else 'optimized'

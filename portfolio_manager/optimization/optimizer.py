@@ -71,7 +71,8 @@ class PortfolioOptimizer:
         periods_per_year: float = 1.0,
     ):
         """Set the returns and the constraints of the next optimization. asset_classes: the class of each asset
-        (column of the returns); class_bounds: the (min, max) total weight of each class (None: no limit).
+        (column of the returns), or the groups it belongs to (e.g. its class and its sub-class); class_bounds: the
+        (min, max) total weight of each class or group (None: no limit).
 
         The expected returns and the covariances are annualized with periods_per_year (the number of periods of the
         returns in a year), so that the objectives (return, volatility, Sharpe ratio) and the volatility constraints
@@ -132,9 +133,14 @@ class PortfolioOptimizer:
         constr_asset_class = tuple(constr_asset_class)
         return constr_exposure + constr_bounds_weights + constr_target_vol + constr_max_vol + constr_asset_class
 
+    def in_group(self, asset: str, group: str) -> bool:
+        """Whether an asset belongs to a class or group."""
+        groups = self.asset_classes.get(asset)
+        return groups == group if isinstance(groups, str) or groups is None else group in groups
+
     def class_vector(self, asset_class: str) -> np.ndarray:
-        """1 for the assets of a class among the assets of the returns, 0 for the others."""
-        return np.array([1.0 if self.asset_classes.get(c) == asset_class else 0.0 for c in self.returns_clean.columns])
+        """1 for the assets of a class (group) among the assets of the returns, 0 for the others."""
+        return np.array([1.0 if self.in_group(c, asset_class) else 0.0 for c in self.returns_clean.columns])
 
     def feasible_class_bounds(
         self, class_bounds: dict[str, tuple[float | None, float | None]]
@@ -182,22 +188,25 @@ class PortfolioOptimizer:
     def compute_equal_weights(self) -> pd.Series:
         """The max exposure split equally among the assets, capped at the max weight per asset (rest in cash); with
         class bounds, the target of each class (the middle of its range) split equally among its assets, and the rest
-        of the max exposure among the assets of the classes without bounds.
+        of the max exposure among the assets of the classes without bounds. Groups within a class (its sub-classes)
+        come first: the class's target, less its sub-classes' targets, goes to its other assets.
         """
         columns = self.returns_clean.columns
         max_weight = self.bounds_weights[1] if self.bounds_weights is not None else 1.0
         weights = pd.Series(0.0, index=columns, name='weights')
-        free = list(columns)
-        budget = self.max_pf_exposure
-        for asset_class, (low, high) in self.class_bounds.items():
+        placed: list[str] = []
+        groups = sorted(self.class_bounds.items(), key=lambda item: self.class_vector(item[0]).sum())
+        for group, (low, high) in groups:
             low, high = low if low is not None else 0.0, high if high is not None else self.max_pf_exposure
-            members = [c for c in columns if self.asset_classes.get(c) == asset_class]
-            target = (low + high) / 2
-            weights[members] = min(target / len(members), max_weight)
-            free = [c for c in free if c not in members]
-            budget -= target
+            members = [c for c in columns if self.in_group(c, group)]
+            target = (low + high) / 2 - weights[[c for c in members if c in placed]].sum()
+            todo = [c for c in members if c not in placed]
+            if todo:
+                weights[todo] = min(max(target, 0.0) / len(todo), max_weight)
+                placed += todo
+        free = [c for c in columns if c not in placed]
         if free:
-            weights[free] = min(max(budget, 0.0) / len(free), max_weight)
+            weights[free] = min(max(self.max_pf_exposure - weights.sum(), 0.0) / len(free), max_weight)
         return weights
 
     def compute_optimized_portfolio(self) -> pd.Series:

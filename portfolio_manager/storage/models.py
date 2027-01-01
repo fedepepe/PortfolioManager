@@ -445,6 +445,10 @@ class SaaAllocation(Base):
     rebalancing_freq = Column(String, nullable=False)
     settings = Column(String, nullable=False)  # OptimizationSettings as JSON
     saved_at = Column(DateTime, nullable=False)
+    txn_cost_prop = Column(Float)  # transaction costs of the backtest: fraction of each trade (None: the default)
+    txn_cost_fixed = Column(Float)  # and fixed amount per instrument traded, in the account currency
+    txn_cost_max = Column(Float)  # cap of the costs of each instrument traded (None: no cap)
+    initial_capital = Column(Float)  # the cash the backtest starts with, in the account currency (None: the default)
 
 
 class SaaClass(Base):

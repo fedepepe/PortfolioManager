@@ -74,6 +74,12 @@ def backtest_allocation(
         raise ValueError('Not enough prices to backtest the allocation')
     period_prices = prices.reindex(index).ffill()
     name = saa_backtest_name(account, allocation.name)
+    costs = {
+        'txn_costs_prop_bp': allocation.txn_cost_prop * 1e4,
+        'txn_costs_fixed': allocation.txn_cost_fixed,
+        'txn_costs_max': allocation.txn_cost_max,
+        'initial_cash_balance': allocation.initial_capital,
+    }
     if allocation.weight_mode == 'manual':
         targets = allocation.target_weights()
         weights = pd.DataFrame([targets], index=[index[0]])[prices.columns]
@@ -83,6 +89,7 @@ def backtest_allocation(
             target_exp=weights.iloc[0].to_list(),
             curr_base=account.currency,
             freq_rebalancing=allocation.rebalancing_freq,
+            **costs,
         )
         failed = []
     else:
@@ -101,7 +108,7 @@ def backtest_allocation(
         )
         weights, failed = optimized.weights, optimized.failed_dates
         backtest = backtest_portfolio(
-            name=name, prices_df=period_prices, target_exp=weights, curr_base=account.currency
+            name=name, prices_df=period_prices, target_exp=weights, curr_base=account.currency, **costs
         )
     if save:
         save_backtest_data(hist_portfolio_data=backtest)

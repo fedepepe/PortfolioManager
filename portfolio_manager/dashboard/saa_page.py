@@ -15,7 +15,7 @@ import dash_ag_grid as dag
 import dash_bootstrap_components as dbc
 import pandas as pd
 import plotly.graph_objects as go
-from dash import ALL, MATCH, Input, Output, State, callback, ctx, dcc, html, no_update
+from dash import ALL, MATCH, Input, Output, State, callback, clientside_callback, ctx, dcc, html, no_update
 from dash.exceptions import PreventUpdate
 
 from portfolio_manager.analytics.metrics import Metrics
@@ -27,6 +27,7 @@ from portfolio_manager.config.accounts import Account, get_account, list_account
 from portfolio_manager.config.allocations import (
     ASSET_CLASSES,
     BENCHMARK_NAME,
+    DEFAULT_INITIAL_CAPITAL,
     PRESETS,
     REBALANCING_FREQ_LABELS,
     Allocation,
@@ -99,6 +100,18 @@ STEPS = {
 }
 DONE_CLASS = 'saa-done'  # tab label of a complete step: a green check mark after it (assets/saa.css)
 NO_SPLIT = 'none'
+DROPDOWN_WIDTH = {'S': '8rem', 'M': '11rem', 'L': '14rem'}  # dropdowns as wide as their longest option
+PCT_INPUT_WIDTH = '7.5rem'
+CLEARABLE_INPUT_WIDTH = '9.5rem'  # a percent input with its button emptying it
+CLEARABLE_INPUTS = [
+    'saa-tolerance',
+    'saa-sub-tolerance',
+    'saa-max-weight',
+    'saa-max-vol',
+    'saa-target-vol',
+]  # a percentage box: room for 100.5 or its placeholder (e.g. no limit) and the % sign
+PCT_INPUT_HEIGHT = '31px'  # a small box (form-control-sm)
+OVERRIDDEN = '(overridden by optimization)'  # next to the weights of steps 1 and 2 with optimized weights
 CLASS_INPUTS = [{'type': 'saa-class', 'index': c} for c in ASSET_CLASSES]
 SETTINGS_INPUTS = [
     'saa-mode',
@@ -106,38 +119,42 @@ SETTINGS_INPUTS = [
     'saa-method',
     'saa-opt-freq',
     'saa-tolerance',
+    'saa-sub-tolerance',
     'saa-max-weight',
     'saa-max-vol',
     'saa-target-vol',
+    'saa-txn-prop',
+    'saa-txn-fixed',
+    'saa-txn-max',
+    'saa-initial-capital',
 ]
+# a candidates' grid before the browser narrows it to its columns (fit_grid_width)
+GRID_STYLE = {'height': '300px', 'width': '1100px', 'maxWidth': '100%'}
 # a grid being updated stays visible, dimmed
 LOADING_OVERLAY = {'visibility': 'visible', 'opacity': 0.4}
 PCT = "params.value == null ? '' : d3.format('.1%')(params.value)"
 CANDIDATE_COLUMNS = [
-    {'field': 'ticker', 'headerName': 'Ticker', 'width': 110},
-    {'field': 'name', 'headerName': 'Name', 'flex': 1, 'minWidth': 220, 'tooltipField': 'name'},
-    {'field': 'currency', 'headerName': 'Curr.', 'width': 75},
+    {'field': 'ticker', 'headerName': 'Ticker'},
+    {'field': 'name', 'headerName': 'Name', 'maxWidth': 300, 'tooltipField': 'name'},
+    {'field': 'currency', 'headerName': 'Curr.'},
     {
         'field': 'traded_value',
         'headerName': 'Traded/day',
-        'width': 105,
         'valueFormatter': {'function': "params.value == null ? '' : d3.format('.3s')(params.value)"},
     },
     {
         'headerName': 'Hedged',
-        'width': 85,
         'valueGetter': {'function': "params.data.hedged ? (params.data.hedge_currency || 'yes') : ''"},
     },
-    {'field': Metrics.LAST_YEAR_RETURN.name, 'headerName': '1Y', 'width': 80, 'valueFormatter': {'function': PCT}},
-    {'field': Metrics.ANN_3Y_RETURN.name, 'headerName': '3Y p.a.', 'width': 85, 'valueFormatter': {'function': PCT}},
-    {'field': Metrics.VOLATILITY.name, 'headerName': 'Vol.', 'width': 80, 'valueFormatter': {'function': PCT}},
+    {'field': Metrics.LAST_YEAR_RETURN.name, 'headerName': '1Y', 'valueFormatter': {'function': PCT}},
+    {'field': Metrics.ANN_3Y_RETURN.name, 'headerName': '3Y p.a.', 'valueFormatter': {'function': PCT}},
+    {'field': Metrics.VOLATILITY.name, 'headerName': 'Vol.', 'valueFormatter': {'function': PCT}},
     {
         'field': Metrics.SHARPE_RATIO.name,
         'headerName': 'Sharpe',
-        'width': 80,
         'valueFormatter': {'function': "params.value == null ? '' : d3.format('.2f')(params.value)"},
     },
-    {'field': Metrics.MAX_DD.name, 'headerName': 'Max DD', 'width': 85, 'valueFormatter': {'function': PCT}},
+    {'field': Metrics.MAX_DD.name, 'headerName': 'Max DD', 'valueFormatter': {'function': PCT}},
 ]
 
 
@@ -146,12 +163,43 @@ def labelled(label: str, control, width: int | str) -> dbc.Col:
     return dbc.Col([dbc.Label(label, className='small mb-1 text-nowrap'), control], width=width)
 
 
+def grid_cell(label: str, control) -> html.Div:
+    """A control and its label (on one line), in a cell of a grid."""
+    return html.Div([dbc.Label(label, className='small mb-1 text-nowrap d-block'), control])
+
+
+def sized(dropdown: dcc.Dropdown, size: str) -> html.Div:
+    """A dropdown of a fixed width (DROPDOWN_WIDTH), not stretched to its column."""
+    return html.Div(dropdown, style={'width': DROPDOWN_WIDTH[size]})
+
+
 def pct_input(
-    control_id, value=None, disabled: bool = False, placeholder: str = '', live: bool = False
+    control_id,
+    value=None,
+    disabled: bool = False,
+    placeholder: str = '',
+    live: bool = False,
+    step: float = 0.5,
+    clearable: bool = False,
+    width: str | None = None,
 ) -> dbc.InputGroup:
     """Numeric input in percent; a live one reports every keystroke (for totals updated while typing), the others when
-    the value is complete (Enter or leaving the field).
+    the value is complete (Enter or leaving the field). A clearable one has a small button emptying it (its
+    placeholder then shows: none, no limit), with the id {control_id}-clear.
     """
+    clear = []
+    if clearable:
+        clear = [
+            dbc.Button(
+                html.I(className='fa-solid fa-xmark'),
+                id=f'{control_id}-clear',
+                color='secondary',
+                outline=True,
+                size='sm',
+                title=f'Set to {placeholder}',
+                n_clicks=0,
+            )
+        ]
     return dbc.InputGroup(
         [
             dbc.Input(
@@ -159,7 +207,7 @@ def pct_input(
                 type='number',
                 min=0,
                 max=100,
-                step=0.5,
+                step=step,
                 value=value,
                 disabled=disabled,
                 placeholder=placeholder,
@@ -167,9 +215,28 @@ def pct_input(
                 debounce=not live,
             ),
             dbc.InputGroupText('%'),
+            *clear,
         ],
         size='sm',
+        style={'width': width or (CLEARABLE_INPUT_WIDTH if clearable else PCT_INPUT_WIDTH)},
     )
+
+
+def capital_text(amount: float) -> str:
+    """An amount of the initial capital for its box, with points between the thousands: 1.000.000."""
+    return f'{amount:,.0f}'.replace(',', '.')
+
+
+def parse_capital(text) -> float | None:
+    """The initial capital typed in its box (points, commas, apostrophes and spaces between the thousands allowed;
+    empty: the default); None if it is not a whole positive number.
+    """
+    if text in (None, ''):
+        return DEFAULT_INITIAL_CAPITAL
+    digits = str(text).strip()
+    for separator in ('.', ',', "'", ' '):
+        digits = digits.replace(separator, '')
+    return float(digits) if digits.isdigit() and int(digits) > 0 else None
 
 
 def pct(fraction_value: float | None) -> float | None:
@@ -182,12 +249,23 @@ def total_text(total: float, text: str) -> html.Span:
     return html.Span(text, className=weights_total_class(total))
 
 
+def overridden_note(index: str, optimized: bool = False) -> html.Span:
+    """The note next to a weight of steps 1 and 2 that the optimization overrides (empty with manual weights)."""
+    return html.Span(
+        OVERRIDDEN if optimized else '', id={'type': 'saa-overridden', 'index': index}, className='small text-muted'
+    )
+
+
 # LAYOUT
 def classes_section() -> html.Div:
     """Step 1: a preset and the weight of each asset class."""
     rows = [
         dbc.Row(
-            [dbc.Col(dbc.Label(c, className='mb-0'), width=4), dbc.Col(pct_input(CLASS_INPUTS[n], live=True), width=3)],
+            [
+                dbc.Col(dbc.Label(c, className='mb-0'), style={'flex': '0 0 9rem'}),
+                dbc.Col(pct_input(CLASS_INPUTS[n], live=True), width='auto'),
+                dbc.Col(overridden_note(c), width='auto'),
+            ],
             className='mb-1',
             align='center',
         )
@@ -198,8 +276,11 @@ def classes_section() -> html.Div:
             dbc.Row(
                 labelled(
                     'Start from a preset',
-                    dcc.Dropdown(list(PRESETS), id='saa-preset', placeholder='Choose a preset', clearable=False),
-                    width=4,
+                    sized(
+                        dcc.Dropdown(list(PRESETS), id='saa-preset', placeholder='Choose a preset', clearable=False),
+                        'L',
+                    ),
+                    width='auto',
                 ),
                 className='mb-3',
             ),
@@ -210,25 +291,7 @@ def classes_section() -> html.Div:
 
 
 def instruments_section() -> html.Div:
-    """Step 3: the candidate filters, the weight mode and its settings, and one card per bucket (drawn on demand)."""
-    method_options = [{'label': v, 'value': k.value} for k, v in ALLOCATION_STRATS_LABELS.items()]
-    constraints = dbc.Card(
-        dbc.CardBody(
-            [
-                html.H6('Constraints', className='mb-2'),
-                dbc.Row(
-                    [
-                        labelled('Asset class tolerance (±)', pct_input('saa-tolerance'), width=3),
-                        labelled('Max weight per instrument', pct_input('saa-max-weight', placeholder='no limit'), 3),
-                        labelled('Max volatility (Max Sharpe)', pct_input('saa-max-vol', placeholder='no limit'), 3),
-                        labelled('Target volatility (Max return)', pct_input('saa-target-vol', placeholder='none'), 3),
-                    ]
-                ),
-            ]
-        ),
-        color='black',
-        className='mt-3',  # the same space as below it, before the cards of the buckets
-    )
+    """Step 3: the candidate filters and one card per bucket (drawn on demand)."""
     return html.Div(
         [
             dbc.Row(
@@ -243,57 +306,9 @@ def instruments_section() -> html.Div:
                             id='saa-filters',
                             switch=True,
                         ),
-                        width=6,
-                    ),
-                    labelled(
-                        'Weights',
-                        dbc.RadioItems(
-                            options=[
-                                {'label': 'Manual', 'value': 'manual'},
-                                {'label': 'Optimized', 'value': 'optimize'},
-                            ],
-                            id='saa-mode',
-                            inline=True,
-                        ),
-                        width=3,
+                        width='auto',
                     ),
                 ],
-                className='mb-2',
-            ),
-            dbc.Row(
-                [
-                    labelled(
-                        'Rebalancing',
-                        dcc.Dropdown(
-                            [{'label': v, 'value': k} for k, v in REBALANCING_FREQ_LABELS.items()],
-                            id='saa-rebalancing',
-                            clearable=False,
-                        ),
-                        width=2,
-                    ),
-                ],
-                id='saa-manual-settings',
-                className='mb-3',
-            ),
-            html.Div(
-                [
-                    dbc.Row(
-                        [
-                            labelled('Method', dcc.Dropdown(method_options, id='saa-method', clearable=False), 3),
-                            labelled(
-                                'Optimized every',
-                                dcc.Dropdown(
-                                    [{'label': v, 'value': k} for k, v in OPTIMIZATION_FREQ_LABELS.items()],
-                                    id='saa-opt-freq',
-                                    clearable=False,
-                                ),
-                                width=2,
-                            ),
-                        ]
-                    ),
-                    constraints,
-                ],
-                id='saa-optimize-settings',
                 className='mb-3',
             ),
             # the background update of the prices (analytics.price_updates)
@@ -304,22 +319,174 @@ def instruments_section() -> html.Div:
     )
 
 
+def weights_settings(run: list) -> html.Div:
+    """Step 4, before the backtest: a card with the weight mode and the transaction costs on the first line, the run
+    controls on its right (not moving when the mode changes), and the settings of the mode under them (rebalancing of
+    manual weights; method and frequency of optimized ones), column by column; the constraints of optimized weights
+    in their own card below.
+    """
+    method_options = [{'label': v, 'value': k.value} for k, v in ALLOCATION_STRATS_LABELS.items()]
+    constraints = dbc.Card(
+        dbc.CardBody(
+            [
+                html.H6('Constraints', className='mb-2'),
+                # one grid: the tolerances on the first line, the other limits under them, column by column
+                html.Div(
+                    [
+                        grid_cell(
+                            'Asset class tolerance (±)', pct_input('saa-tolerance', placeholder='none', clearable=True)
+                        ),
+                        grid_cell(
+                            'Sub-class tolerance (±)',
+                            pct_input('saa-sub-tolerance', placeholder='none', clearable=True),
+                        ),
+                        html.Div(),
+                        grid_cell(
+                            'Max weight per instrument',
+                            pct_input('saa-max-weight', placeholder='no limit', clearable=True),
+                        ),
+                        grid_cell(
+                            'Max volatility (Max Sharpe)',
+                            pct_input('saa-max-vol', placeholder='no limit', clearable=True),
+                        ),
+                        grid_cell(
+                            'Target volatility (Max return)',
+                            pct_input('saa-target-vol', placeholder='none', clearable=True),
+                        ),
+                    ],
+                    style={
+                        'display': 'grid',
+                        'gridTemplateColumns': 'repeat(3, max-content)',
+                        'columnGap': '1.5rem',
+                        'rowGap': '0.5rem',
+                    },
+                ),
+                html.Div(
+                    'The weights of the asset classes and sub-classes are the targets: each may move within its '
+                    'tolerance (in points of the portfolio); without a tolerance, the optimization sets them freely.',
+                    className='small text-muted mt-2',
+                ),
+            ]
+        ),
+        color='black',
+        id='saa-constraints',  # optimized weights only
+        className='mb-3',
+    )
+    mode = dbc.RadioItems(
+        options=[{'label': 'Manual', 'value': 'manual'}, {'label': 'Optimized', 'value': 'optimize'}],
+        id='saa-mode',
+        inline=True,
+    )
+    fixed_cost = dbc.InputGroup(
+        [
+            dbc.Input(id='saa-txn-fixed', type='number', min=0, step=1, placeholder='0', size='sm', debounce=True),
+            dbc.InputGroupText(id='saa-txn-currency'),
+        ],
+        size='sm',
+        style={'width': '100%'},
+    )
+    fee_cap = dbc.InputGroup(
+        [
+            dbc.Input(id='saa-txn-max', type='number', min=0, step=1, placeholder='none', size='sm', debounce=True),
+            dbc.InputGroupText(id='saa-cap-currency'),
+        ],
+        size='sm',
+        style={'width': '100%'},
+    )
+    capital = dbc.InputGroup(
+        [
+            # text, to show the thousands separators (points): formatted when complete (Enter or leaving the field)
+            dbc.Input(id='saa-initial-capital', type='text', inputMode='numeric', size='sm', debounce=True),
+            dbc.InputGroupText(id='saa-capital-currency'),
+        ],
+        size='sm',
+        style={'width': '100%'},
+    )
+    rebalancing = dcc.Dropdown(
+        [{'label': v, 'value': k} for k, v in REBALANCING_FREQ_LABELS.items()], id='saa-rebalancing', clearable=False
+    )
+    frequency = dcc.Dropdown(
+        [{'label': v, 'value': k} for k, v in OPTIMIZATION_FREQ_LABELS.items()], id='saa-opt-freq', clearable=False
+    )
+    settings = dbc.Card(
+        dbc.CardBody(
+            [
+                html.Div(
+                    [
+                        grid_cell('Weights', mode),
+                        grid_cell('Initial capital', capital),
+                        grid_cell(
+                            'Proportional costs', pct_input('saa-txn-prop', placeholder='0', step=0.01, width='100%')
+                        ),
+                        grid_cell('Fixed cost per trade', fixed_cost),
+                        grid_cell('Fee cap per trade', fee_cap),
+                        # the settings of the mode, under the first columns
+                        html.Div(grid_cell('Rebalancing', sized(rebalancing, 'S')), id='saa-manual-settings'),
+                        html.Div(
+                            [
+                                grid_cell(
+                                    'Method', sized(dcc.Dropdown(method_options, id='saa-method', clearable=False), 'M')
+                                ),
+                                grid_cell('Optimized every', sized(frequency, 'S')),
+                            ],
+                            id='saa-optimize-settings',
+                            style={'display': 'contents'},  # its two cells in the grid
+                        ),
+                    ],
+                    style={
+                        'display': 'grid',
+                        # fixed widths: the columns do not move when the mode changes its settings
+                        # the boxes of the capital and of the costs of one width, equally spaced
+                        'gridTemplateColumns': '13rem repeat(4, 8.5rem)',
+                        'columnGap': '1.25rem',
+                        'rowGap': '0.75rem',
+                        'alignItems': 'end',
+                    },
+                ),
+                # on the right, level with the first row (the labels' height above it): the status of the run, then
+                # the button
+                html.Div(
+                    run,
+                    className='d-flex align-items-center justify-content-end gap-2 ms-auto ps-3',
+                    style={'marginTop': '1.2rem', 'minWidth': 0},
+                ),
+            ],
+            className='d-flex align-items-start',
+        ),
+        color='black',
+        className='mb-3',
+    )
+    return html.Div([settings, constraints])
+
+
 def backtest_section() -> html.Div:
-    """Step 4: run the backtest; the saved one against the benchmark and the portfolio."""
+    """Step 4: the weight mode and its settings, then run the backtest; the saved one against the benchmark and the
+    portfolio.
+    """
     return html.Div(
         [
-            dbc.Row(
+            # the run button on the right of the weight mode, its status just before it
+            weights_settings(
                 [
-                    dbc.Col(
-                        dbc.Button(
-                            ['Run backtest', html.I(className='fa-solid fa-gears ms-2')], id='saa-run', n_clicks=0
-                        ),
-                        width='auto',
+                    # the spinner of a run in its own area, left of the button (not over it)
+                    dcc.Loading(
+                        html.Div(id='saa-run-status', className='text-end small'),
+                        type='circle',
+                        parent_style={
+                            'minWidth': '2.5rem',
+                            'minHeight': '38px',
+                            'display': 'flex',
+                            'alignItems': 'center',
+                            'justifyContent': 'flex-end',
+                        },
                     ),
-                    dbc.Col(loading_wrapper(html.Div(id='saa-run-status'))),
-                ],
-                align='center',
-                className='mb-3',
+                    dbc.Button(
+                        ['Run backtest', html.I(className='fa-solid fa-gears ms-2')],
+                        id='saa-run',
+                        n_clicks=0,
+                        className='text-nowrap flex-shrink-0',
+                    ),
+                ]
             ),
             html.Div(id='saa-backtest-info', className='mb-2'),
             card_wrapper(windowed_graph('saa-fig-navs')),
@@ -344,7 +511,7 @@ def build_content_saa(account: Account) -> html.Div:
                 dcc.Dropdown([a.name for a in list_accounts()], account.name, id='saa-account', clearable=False),
                 width=2,
             ),
-            dbc.Col(dcc.Dropdown(id='saa-select', clearable=False), width=3),
+            dbc.Col(sized(dcc.Dropdown(id='saa-select', clearable=False), 'L'), width='auto'),
             dbc.Col(dbc.Input(id='saa-name', placeholder='Name of the allocation', debounce=True), width=2),
             # the main action stands out; the destructive one is marked red but less prominent
             dbc.Col(dbc.Button('Save', id='saa-save', n_clicks=0, color='success'), width='auto'),
@@ -428,9 +595,9 @@ def splits_content(account: Account, allocation: Allocation) -> list:
                     [
                         dbc.Row(
                             [
-                                dbc.Col(html.H6(asset_class, className='mb-0'), width=3),
-                                dbc.Col(dbc.Label('Divide by', className='mb-0 small text-end'), width=2),
-                                dbc.Col(dropdown, width=3),
+                                dbc.Col(html.H6(asset_class, className='mb-0'), style={'flex': '0 0 15rem'}),
+                                dbc.Col(dbc.Label('Divide by', className='mb-0 small'), width='auto'),
+                                dbc.Col(sized(dropdown, 'M'), width='auto'),
                             ],
                             align='center',
                         ),
@@ -465,14 +632,21 @@ def bucket_inputs(account: Account, allocation: Allocation, asset_class: str) ->
     rows = [
         dbc.Row(
             [
-                dbc.Col(dbc.Label(f'{value} ({n} funds)', className='mb-0 small'), width=4),
+                dbc.Col(dbc.Label(f'{value} ({n} funds)', className='mb-0 small'), style={'flex': '0 0 15rem'}),
                 dbc.Col(
                     pct_input(
                         {'type': 'saa-part', 'index': bucket_key(asset_class, value)},
                         pct(weights.get(value)),
                         live=True,
                     ),
-                    width=3,
+                    width='auto',
+                ),
+                dbc.Col(
+                    overridden_note(
+                        bucket_key(asset_class, value),
+                        allocation.weight_mode == 'optimize' and bool(weights.get(value)),
+                    ),
+                    width='auto',
                 ),
             ],
             className='mb-1',
@@ -511,30 +685,37 @@ def bucket_cards(account: Account, allocation: Allocation, filters: list[str]) -
                 dashGridOptions={
                     'rowSelection': {'mode': 'multiRow', 'checkboxes': True, 'headerCheckbox': False},
                     'tooltipShowDelay': 300,
+                    # each column as wide as its header and values (the names at most 300 px, the rest in the tooltip)
+                    'autoSizeStrategy': {'type': 'fitCellContents'},
+                    'defaultColDef': {'suppressHeaderMenuButton': True},
                 },
-                style={'height': '300px'},
+                style=GRID_STYLE,  # narrowed to its columns in the browser (fit_grid_width)
             )
             search = dbc.Input(
                 id={'type': 'saa-search', 'index': key},
                 placeholder='Search by name, ISIN or ticker',
                 debounce=True,
                 size='sm',
+                style={'width': '16rem'},
             )
             cards.append(
                 dbc.Card(
                     dbc.CardBody(
-                        [
-                            dbc.Row(
-                                [dbc.Col(html.H6(title, className='mb-0'), width=5), dbc.Col(search, width=4)],
-                                align='center',
-                                className='mb-2',
-                            ),
-                            html.Div(
-                                chosen_inputs(allocation, asset_class, bucket.value),
-                                id={'type': 'saa-chosen', 'index': key},
-                            ),
-                            dcc.Loading(grid, overlay_style=LOADING_OVERLAY, delay_show=200),
-                        ]
+                        # as wide as the table: the search box at its right edge
+                        html.Div(
+                            [
+                                html.Div(
+                                    [html.H6(title, className='mb-0 me-3'), search],
+                                    className='d-flex justify-content-between align-items-center mb-2',
+                                ),
+                                html.Div(
+                                    chosen_inputs(allocation, asset_class, bucket.value),
+                                    id={'type': 'saa-chosen', 'index': key},
+                                ),
+                                dcc.Loading(grid, overlay_style=LOADING_OVERLAY, delay_show=200),
+                            ],
+                            style={'width': 'fit-content', 'maxWidth': '100%'},
+                        )
                     ),
                     color='black',
                     className='mb-2',
@@ -565,7 +746,7 @@ def chosen_inputs(allocation: Allocation, asset_class: str, bucket: str | None) 
                 dbc.Label(i.ticker, className='small mb-1'),
                 pct_input({'type': 'saa-weight', 'index': i.ticker}, pct(i.weight), disabled=optimized, live=True),
             ],
-            width=2,
+            width='auto',
         )
         for i in chosen
     ]
@@ -575,9 +756,10 @@ def chosen_inputs(allocation: Allocation, asset_class: str, bucket: str | None) 
             html.Div(
                 chosen_total(allocation, asset_class, bucket),
                 id={'type': 'saa-chosen-total', 'index': key},
-                className='small',
+                className='small d-flex align-items-center',
+                style={'height': PCT_INPUT_HEIGHT},
             ),
-            width=2,
+            width='auto',
         )
     )
     return [dbc.Row(items, align='end', className='mb-2')]
@@ -743,9 +925,14 @@ def load_allocation(account_name: str, selected: str | None, current: dict | Non
         settings.method.value,
         settings.optimization_freq,
         pct(settings.class_tolerance),
+        pct(settings.sub_class_tolerance),
         None if settings.max_asset_exposure >= 1.0 else pct(settings.max_asset_exposure),
         pct(settings.max_vol),
         pct(settings.target_vol),
+        pct(allocation.txn_cost_prop),
+        allocation.txn_cost_fixed or None,
+        allocation.txn_cost_max,
+        capital_text(allocation.initial_capital),
         status,
     )
 
@@ -933,6 +1120,37 @@ def _bucket_candidates(account_name: str, data: dict, key: str, filters: list[st
     return rows, {'ids': [i.ticker for i in allocation.bucket_instruments(asset_class, bucket)]}
 
 
+# in the browser, once the rows are drawn (at first and after every change of the candidates): each column sized to its
+# content, and the grid as wide as its columns plus its borders and vertical scroll bar, with no empty space on its
+# right (set on the grid's element, so that the layout's style, unchanged, is not applied again)
+clientside_callback(
+    """
+    async function (rows, id) {
+        const api = await dash_ag_grid.getApiAsync(id);
+        if (!api.saaFitWidth) {
+            const element = document.getElementById(JSON.stringify({index: id.index, type: id.type}));
+            const measure = () => {  // the grid as wide as its columns, whenever they are resized
+                const columns = api.getColumnState().filter((c) => !c.hide);
+                const width = columns.reduce((total, c) => total + c.width, 0);
+                const bar = element && element.querySelector('.ag-body-vertical-scroll');
+                if (element) { element.style.width = (width + (bar ? bar.offsetWidth : 0) + 2) + 'px'; }
+            };
+            api.saaFitWidth = () => api.autoSizeAllColumns();
+            api.addEventListener('columnResized', (event) => { if (event.finished) { setTimeout(measure, 0); } });
+            api.addEventListener('firstDataRendered', api.saaFitWidth);
+            api.addEventListener('rowDataUpdated', () => setTimeout(api.saaFitWidth, 0));
+            setTimeout(measure, 0);
+        }
+        setTimeout(api.saaFitWidth, 0);
+        return window.dash_clientside.no_update;
+    }
+    """,
+    Output({'type': 'saa-grid', 'index': MATCH}, 'className'),
+    Input({'type': 'saa-grid', 'index': MATCH}, 'rowData'),
+    State({'type': 'saa-grid', 'index': MATCH}, 'id'),
+)
+
+
 @callback(
     Output({'type': 'saa-grid', 'index': ALL}, 'rowData'),
     Output({'type': 'saa-grid', 'index': ALL}, 'selectedRows'),
@@ -1018,16 +1236,32 @@ def edit_weights(values: list, data: dict) -> tuple:
     Output('saa-allocation', 'data', allow_duplicate=True),
     Output('saa-manual-settings', 'style'),
     Output('saa-optimize-settings', 'style'),
+    Output('saa-constraints', 'style'),
     Output({'type': 'saa-weight', 'index': ALL}, 'disabled'),
     Output({'type': 'saa-chosen-total', 'index': ALL}, 'children', allow_duplicate=True),
     Output('saa-max-vol', 'disabled'),
     Output('saa-target-vol', 'disabled'),
+    Output('saa-max-vol-clear', 'disabled'),
+    Output('saa-target-vol-clear', 'disabled'),
     *[Input(i, 'value') for i in SETTINGS_INPUTS],
     State('saa-allocation', 'data'),
     prevent_initial_call=True,
 )
 def edit_settings(
-    mode, rebalancing, method, opt_freq, tolerance, max_weight, max_vol, target_vol, data: dict | None
+    mode,
+    rebalancing,
+    method,
+    opt_freq,
+    tolerance,
+    sub_tolerance,
+    max_weight,
+    max_vol,
+    target_vol,
+    txn_prop,
+    txn_fixed,
+    txn_max,
+    initial_capital,
+    data: dict | None,
 ) -> tuple:
     """Weight mode, rebalancing and optimization settings; only the settings of the mode are shown, and the
     volatility constraints only apply to their method.
@@ -1038,28 +1272,115 @@ def edit_settings(
     def optional(value) -> float | None:
         return None if value in (None, '') or fraction(value) <= 0 else fraction(value)
 
+    def tolerance_value(value) -> float | None:  # 0%: the exact target; blank: no constraint
+        return None if value in (None, '') else fraction(value)
+
     allocation = _allocation(data)
     allocation.weight_mode = mode
     allocation.rebalancing_freq = rebalancing or allocation.rebalancing_freq
     settings = allocation.settings
     settings.method = AllocationStrats(method) if method else settings.method
     settings.optimization_freq = opt_freq or settings.optimization_freq
-    settings.class_tolerance = fraction(tolerance)
+    settings.class_tolerance = tolerance_value(tolerance)
+    settings.sub_class_tolerance = tolerance_value(sub_tolerance)
     settings.max_asset_exposure = optional(max_weight) or 1.0
     settings.max_vol = optional(max_vol)
     settings.target_vol = optional(target_vol)
+    allocation.txn_cost_prop = fraction(txn_prop)
+    allocation.txn_cost_fixed = 0.0 if txn_fixed in (None, '') else float(txn_fixed)
+    allocation.txn_cost_max = None if txn_max in (None, '') or float(txn_max) <= 0 else float(txn_max)
+    capital = parse_capital(initial_capital)
+    if capital is not None:  # not a number: the capital unchanged (the box shows it again)
+        allocation.initial_capital = capital
     optimized = mode == 'optimize'
     hidden = {'display': 'none'}
-    totals = [chosen_total(allocation, *parse_bucket_key(k)) for k in _ids(ctx.outputs_list[4])]
+    totals = [chosen_total(allocation, *parse_bucket_key(k)) for k in _ids(ctx.outputs_list[5])]
     return (
         allocation.to_dict(),
         hidden if optimized else {},
+        {'display': 'contents'} if optimized else hidden,
         {} if optimized else hidden,
-        [optimized for _ in ctx.outputs_list[3]],
+        [optimized for _ in ctx.outputs_list[4]],
         totals,
         settings.method != AllocationStrats.MAX_SHARPE,
         settings.method != AllocationStrats.MAX_RET,
+        settings.method != AllocationStrats.MAX_SHARPE,
+        settings.method != AllocationStrats.MAX_RET,
     )
+
+
+@callback(
+    Output({'type': 'saa-overridden', 'index': ALL}, 'children'),
+    Input('saa-mode', 'value'),
+    Input({'type': 'saa-class', 'index': ALL}, 'value'),
+    Input({'type': 'saa-part', 'index': ALL}, 'value'),
+)
+def show_overridden(mode: str | None, classes: list, parts: list) -> list[str]:
+    """With optimized weights, the weights of steps 1 and 2 are only targets: a note next to each weight set says
+    so.
+    """
+    weights = {
+        item['id']['index']: item.get('value')
+        for group in ctx.inputs_list[1:]
+        for item in group
+        if isinstance(item, dict)
+    }
+    optimized = mode == 'optimize'
+    return [OVERRIDDEN if optimized and weights.get(o['id']['index']) else '' for o in ctx.outputs_list]
+
+
+def tolerances_text(allocation: Allocation) -> str:
+    """The constraints on the classes and sub-classes of an optimization, e.g. classes ±5%, sub-classes free."""
+    settings = allocation.settings
+    texts = []
+    for label, tolerance, shown in [
+        ('classes', settings.class_tolerance, True),
+        ('sub-classes', settings.sub_class_tolerance, bool(allocation.splits)),
+    ]:
+        if shown:
+            texts.append(f'{label} free' if tolerance is None else f'{label} ±{percent_text(tolerance)}')
+    return ', '.join(texts)
+
+
+# the buttons emptying the constraints (in the browser: no round trip)
+for _control in CLEARABLE_INPUTS:
+    clientside_callback(
+        'function (n) { return n ? null : window.dash_clientside.no_update; }',
+        Output(_control, 'value', allow_duplicate=True),
+        Input(f'{_control}-clear', 'n_clicks'),
+        prevent_initial_call=True,
+    )
+
+
+@callback(
+    Output('saa-initial-capital', 'value', allow_duplicate=True),
+    Input('saa-initial-capital', 'value'),
+    State('saa-allocation', 'data'),
+    prevent_initial_call=True,
+)
+def format_capital(text, data: dict | None):
+    """The initial capital typed shown with its thousands separators (the allocation's, if it is not a number)."""
+    capital = parse_capital(text)
+    if capital is None:
+        if data is None:
+            raise PreventUpdate
+        capital = _allocation(data).initial_capital
+    formatted = capital_text(capital)
+    if formatted == text:
+        raise PreventUpdate
+    return formatted
+
+
+@callback(
+    Output('saa-txn-currency', 'children'),
+    Output('saa-cap-currency', 'children'),
+    Output('saa-capital-currency', 'children'),
+    Input('saa-account', 'value'),
+)
+def show_cost_currency(account_name: str | None) -> tuple[str, str, str]:
+    """The currency of the fixed transaction costs, of their cap and of the initial capital: the account's."""
+    currency = get_account(account_name).currency if account_name else ''
+    return currency, currency, currency
 
 
 @callback(Output('saa-summary', 'children'), Input('saa-allocation', 'data'))
@@ -1082,7 +1403,7 @@ def draw_summary(data: dict | None) -> list:
         if allocation.weight_mode == 'manual'
         else f'{ALLOCATION_STRATS_LABELS[allocation.settings.method]}, '
         f'{OPTIMIZATION_FREQ_LABELS[allocation.settings.optimization_freq].lower()}, '
-        f'classes ±{percent_text(allocation.settings.class_tolerance)}'
+        f'{tolerances_text(allocation)}'
     )
     problems = allocation.problems()
     status = (
@@ -1274,6 +1595,7 @@ def prepare_backtest(n_clicks, data: dict, account_name: str) -> tuple:
     Input('saa-update-confirm', 'cancel_n_clicks'),
     State('saa-allocation', 'data'),
     State('saa-account', 'value'),
+    running=[(Output('saa-run', 'disabled'), True, False)],  # no second click while it runs
     prevent_initial_call=True,
 )
 def run_backtest(request, submitted, cancelled, data: dict, account_name: str) -> tuple:
@@ -1339,15 +1661,22 @@ def draw_backtest(active_tab: str, version, loaded, data: dict | None, account_n
         if compared > start
         else ''
     )
+    currency = get_account(account_name).currency
+    fixed = (
+        f' plus {allocation.txn_cost_fixed:,.2f} {currency} per instrument traded' if allocation.txn_cost_fixed else ''
+    )
+    if allocation.txn_cost_max is not None:
+        fixed += f', at most {allocation.txn_cost_max:,.2f} {currency} per instrument traded'
     info = html.Div(
-        f'Backtest computed on {computed}, from {start:%Y-%m-%d} to {end:%Y-%m-%d}'
-        f' (in the account currency, 0.10% transaction costs). {start_text(backtest)}{comparison}'
+        f'Backtest computed on {computed}, from {start:%Y-%m-%d} to {end:%Y-%m-%d} (in the account currency,'
+        f' starting with {allocation.initial_capital:,.0f} {currency}, transaction costs'
+        f' {allocation.txn_cost_prop:.2%} of each trade{fixed}). {start_text(backtest)}{comparison}'
         ' Run it again after changing the allocation.',
         className='small text-muted',
     )
     shown = shown_order(backtest.metrics)
     tables = {metrics_label(backtest, k, allocation.name): backtest.metrics[k] for k in shown}
-    return metrics_table(tables, currency=get_account(account_name).currency), info
+    return metrics_table(tables, currency=currency), info
 
 
 @callback(

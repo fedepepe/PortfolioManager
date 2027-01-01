@@ -13,7 +13,8 @@ portfolio, compares it with a benchmark, and backtests allocations of the classi
 - **Strategic Asset Allocation** page: an allocation built in four steps (asset class weights, sub-classes,
   instruments of each part with manual weights or weights optimized within the class ranges, backtest against the
   benchmark and the portfolio), saved per account under a name; an allocation with manual weights can become the
-  benchmark of the account. The Benchmark entry of the allocations list loads the account's benchmark as a new
+  benchmark of the account. With optimized weights, the class and sub-class weights are targets, each free to
+  move within its tolerance (none: set freely by the optimization). The Benchmark entry of the allocations list loads the account's benchmark as a new
   allocation (a copy of the allocation it was set from, otherwise its instruments by asset class), to backtest
   variations of it.
 - **Accounts** page: the accounts, their connection and their benchmark.

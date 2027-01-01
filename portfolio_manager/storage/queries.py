@@ -16,7 +16,13 @@ from portfolio_manager.brokers.degiro.definitions import ProductTypes
 from portfolio_manager.brokers.degiro.models import DegiroProductItem
 from portfolio_manager.config.account_settings import Benchmark
 from portfolio_manager.config.account_settings import BenchmarkComponent as Component
-from portfolio_manager.config.allocations import Allocation, AllocationInstrument, Bucket
+from portfolio_manager.config.allocations import (
+    DEFAULT_INITIAL_CAPITAL,
+    DEFAULT_TXN_COST_PROP,
+    Allocation,
+    AllocationInstrument,
+    Bucket,
+)
 from portfolio_manager.config.markets import MarketInstrument
 from portfolio_manager.config.taa import RateSeries, TaaInstrument
 from portfolio_manager.optimization.settings import OptimizationSettings
@@ -1023,6 +1029,10 @@ def save_allocation(account_name: str, allocation: Allocation):
                 rebalancing_freq=allocation.rebalancing_freq,
                 settings=settings,
                 saved_at=datetime.now(),
+                txn_cost_prop=allocation.txn_cost_prop,
+                txn_cost_fixed=allocation.txn_cost_fixed,
+                txn_cost_max=allocation.txn_cost_max,
+                initial_capital=allocation.initial_capital,
             )
         )
         for n, (asset_class, weight) in enumerate(allocation.class_targets.items()):
@@ -1073,6 +1083,10 @@ def query_allocation(account_name: str, name: str) -> Allocation | None:
             weight_mode=saved.weight_mode,
             settings=OptimizationSettings.from_series(pd.Series(json.loads(saved.settings))),
             rebalancing_freq=saved.rebalancing_freq,
+            txn_cost_prop=DEFAULT_TXN_COST_PROP if saved.txn_cost_prop is None else saved.txn_cost_prop,
+            txn_cost_fixed=saved.txn_cost_fixed or 0.0,
+            txn_cost_max=saved.txn_cost_max,
+            initial_capital=saved.initial_capital or DEFAULT_INITIAL_CAPITAL,
         )
 
 

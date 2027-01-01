@@ -251,6 +251,29 @@ def _listing_download_times(connection: Connection):
         connection.execute(text('ALTER TABLE yahoo_instruments ADD COLUMN downloaded_at DATETIME'))
 
 
+def _allocation_transaction_costs(connection: Connection):
+    # version 14: the transaction costs of each allocation's backtest (they were 0.10% of each trade for all)
+    tables = inspect(connection).get_table_names()
+    if 'saa_allocations' not in tables:
+        return
+    columns = [c['name'] for c in inspect(connection).get_columns('saa_allocations')]
+    for column in ('txn_cost_prop', 'txn_cost_fixed'):
+        if column not in columns:
+            connection.execute(text(f'ALTER TABLE saa_allocations ADD COLUMN {column} FLOAT'))
+
+
+def _allocation_initial_capital(connection: Connection):
+    # version 15: the cash each allocation's backtest starts with (it was 1,000,000 for all) and the cap of the
+    # transaction costs of each instrument traded (none before)
+    tables = inspect(connection).get_table_names()
+    if 'saa_allocations' not in tables:
+        return
+    columns = [c['name'] for c in inspect(connection).get_columns('saa_allocations')]
+    for column in ('initial_capital', 'txn_cost_max'):
+        if column not in columns:
+            connection.execute(text(f'ALTER TABLE saa_allocations ADD COLUMN {column} FLOAT'))
+
+
 # version -> step upgrading the database from the previous version
 UPGRADE_STEPS: dict[int, Callable[[Connection], None]] = {
     2: _accounts_from_code,
@@ -265,6 +288,8 @@ UPGRADE_STEPS: dict[int, Callable[[Connection], None]] = {
     11: _fund_countries_source,
     12: _exchange_rate_closes,
     13: _listing_download_times,
+    14: _allocation_transaction_costs,
+    15: _allocation_initial_capital,
 }
 # steps that free much space: the database file is compacted after them
 COMPACT_AFTER = {4}
